@@ -155,10 +155,7 @@ function renderToolbar() {
   $("#toolbar").replaceChildren(
     h("div", { cls: "tgroup" }, h("div", { cls: "mode-grid" }, mode("Shuffle"), mode("Spot"), mode("Slip"), mode("Grid"))),
     h("div", { cls: "tgroup col" },
-      h("div", { cls: "row" }, tbtn("−", "view.zoom_out"), tbtn("∿", "view.zoom_fit", {}, false, "", "Fill window with session"), tbtn("+", "view.zoom_in"), tbtn(icon("zoom"), "view.zoom_to_selection")),
-      h("div", { cls: "row" }, ...[1, 2, 3, 4, 5].map((n) => tbtn(String(n), "view.zoom_preset", { preset: n }, false, "small")))),
-    h("div", { cls: "tgroup col" },
-      h("div", { cls: "row" }, tool("pointer", "Edit: select, move and trim"), tool("zoom", "Zoomer"), tool("scrubber", "Scrubber"), tool("pencil", "Pencil")),
+      h("div", { cls: "row" }, tool("pointer", "Edit: select, move and trim"), tool("scrubber", "Scrubber"), tool("pencil", "Pencil")),
       h("div", { cls: "row" },
         tbtn("⇥", "options.tab_to_transient", {}, false, "small"), tbtn("⛓", "options.link_timeline_edit", {}, true, "small"),
         tbtn("≡", "options.link_track_edit", {}, false, "small"), tbtn("♪", "options.mirrored_midi", {}, false, "small"),
@@ -222,7 +219,13 @@ function renderEdit() {
   for (let s = 0; s * Core.SR < xs(width); s += secStep) secs.push(h("div", { cls: "tick", style: { left: sx(s * Core.SR) + "px" } }, Core.minSecs(s * Core.SR).replace(/\.000$/, "").replace(/^0:/, s >= 60 ? "1:" : "0:")));
   const sel = S.edit.selection;
   const rulerClick = (e) => { const x = e.offsetX; d("edit.select", { start: Math.round(xs(x)), end: Math.round(xs(x)) }, "ruler"); };
-  const lanes = h("div", { cls: "ruler-lanes", onclick: rulerClick },
+  const lanes = h("div", { cls: "ruler-lanes", title: "Click: move the playhead. Drag up/down: zoom. Drag sideways: scroll. Double-click: fit the session",
+    // A click redraws the rulers, so a double-click is read from the click count, not dblclick.
+    onclick: (e) => {
+      if (V.rulerDragged) { V.rulerDragged = false; return; }
+      if (e.detail === 2) { V.scrollX = 0; d("view.zoom_fit", { width_px: ($("#center").clientWidth || 1150) - 150 }, "ruler double-click"); }
+      else rulerClick(e);
+    }, onmousedown: rulerDown },
     h("div", { cls: "ruler-lane" }, ...bars), h("div", { cls: "ruler-lane" }, ...secs),
     h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--tempo-bar)", left: sx(0) + "px" } }, String(S.session.bpm))),
     h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--meter-bar)", left: sx(0) + "px" } }, S.session.meter.join("/"))),
@@ -239,7 +242,8 @@ function renderEdit() {
   tracks.scrollTop = V.scrollY || 0;
   tracks.onscroll = () => { V.scrollY = tracks.scrollTop; };
   el.onwheel = (e) => {
-    if (e.ctrlKey) { e.preventDefault(); d(e.deltaY < 0 ? "view.zoom_in" : "view.zoom_out", {}, "wheel"); return; }
+    // Ctrl+wheel or a trackpad pinch: smooth zoom around the pointer.
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAround(e.clientX, Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002)), "wheel"); return; }
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * S.view.samplesPerPx); render(); }
   };
   drawClips();
@@ -533,6 +537,33 @@ function trackClick(e, t) {
     ids = vis.slice(Math.min(a, b), Math.max(a, b) + 1);
   } else { ids = [t.id]; V.trackAnchor = t.id; }
   d("edit.select", { tracks: ids }, "track header");
+}
+// Zoom around a screen x: the sample under the pointer stays under it.
+function zoomAround(clientX, factor, src) {
+  const lane = document.querySelector("#tracks-scroll .lane") || $(".ruler-lanes");
+  const px = clientX - lane.getBoundingClientRect().left, at = xs(px);
+  const spp = Math.min(40000, Math.max(20, S.view.samplesPerPx * factor));
+  V.scrollX = Math.max(0, at - (px - X0) * spp);
+  d("view.zoom_to", { samples_per_px: Math.round(spp) }, src);
+}
+// Drag on the rulers: up/down zooms around where the drag started, sideways scrolls.
+function rulerDown(e) {
+  if (e.button !== 0 || e.target.closest(".marker")) return;
+  const x0 = e.clientX, y0 = e.clientY;
+  let lastX = x0, lastY = y0;
+  V.rulerDragged = false;
+  const move = (ev) => {
+    if (!V.rulerDragged && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 3) return;
+    V.rulerDragged = true;
+    document.body.style.cursor = "zoom-in";
+    const dy = ev.clientY - lastY, dx = ev.clientX - lastX;
+    lastX = ev.clientX; lastY = ev.clientY;
+    if (dy) zoomAround(x0, Math.exp(-dy * 0.01), "ruler drag");
+    if (dx) { V.scrollX = Math.max(0, V.scrollX - dx * S.view.samplesPerPx); render(); }
+  };
+  // The rulers are redrawn during the drag, so the click that follows may not reach them: reset after it.
+  const up = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", up); document.body.style.cursor = ""; setTimeout(() => { V.rulerDragged = false; }, 0); };
+  addEventListener("mousemove", move); addEventListener("mouseup", up);
 }
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
@@ -1023,8 +1054,8 @@ $("#debug-head").onmousedown = (e) => {
 const KEYS = {
   " ": ["transport.toggle"], Home: ["transport.rtz"], End: ["transport.go_to_end"],
   F1: ["edit.mode", { mode: "shuffle" }], F2: ["edit.mode", { mode: "slip" }], F3: ["edit.mode", { mode: "spot" }], F4: ["edit.mode", { mode: "grid" }],
-  F5: ["edit.tool", { tool: "zoom" }], F6: ["edit.tool", { tool: "pointer" }], F9: ["edit.tool", { tool: "scrubber" }],
-  "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"],
+  F6: ["edit.tool", { tool: "pointer" }], F9: ["edit.tool", { tool: "scrubber" }],
+  "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"], "C-0": ["view.zoom_fit"],
   "C-d": ["demo.debug.toggle"], "C-S-D": ["demo.changes.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
 };
 addEventListener("keydown", (e) => {

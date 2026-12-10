@@ -3,7 +3,7 @@
 // with every feature or UI change; newest last.
 window.SC_CHANGES = [
   { area: "Tools", title: "One Edit tool",
-    detail: "Replaces Smart, Selector, Grabber and Trim. F6 picks it. Zoom, Scrubber and Pencil stay." },
+    detail: "Replaces Smart, Selector, Grabber and Trim. F6 picks it. Scrubber and Pencil stay; the Zoom tool is gone (see Zoom)." },
   { area: "Selection", title: "One selection for time and clips",
     detail: "A selected clip is its time range on its track, drawn above the clips. Click a clip: select it. Click inside the selection or on empty space: insertion point. Drag empty space: time selection, across tracks." },
   { area: "Clips", title: "Move clips",
@@ -24,4 +24,6 @@ window.SC_CHANGES = [
     detail: "The right-hand clip list is gone (the timeline gains its width). Imported files sit in a FILES tab next to MIDI Editor: drag one onto an audio track, or 'Place on selected track' at the insertion point. Clips are found with Ctrl+K / Ctrl+F." },
   { area: "Search", title: "Search everything (Ctrl+K)",
     detail: "A box in the middle of the menu bar opens one search for actions (every menu command, with its path and shortcut), clips, tracks, markers, files and help. Prefixes: > actions, @ clips, # tracks, ! markers, ? help. Ctrl+F opens it on clips; matches light up on the timeline. Enter goes to the clip (selects it, scrolls to it, unhides its track); Alt+Enter selects every matching clip. Window > Search opens it too." },
+  { area: "Zoom", title: "Mouse zoom, no zoom tools",
+    detail: "The toolbar's zoom buttons, zoom presets 1-5 and the Zoom tool (F5) are gone. Ctrl+wheel or a trackpad pinch zooms smoothly around the pointer. On the rulers: drag up/down to zoom, sideways to scroll, double-click to fit the session; a click still moves the playhead. Ctrl+[ / Ctrl+] and Ctrl+0 (fit) stay as keys." },
 ];

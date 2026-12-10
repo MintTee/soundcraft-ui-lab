@@ -175,6 +175,8 @@ const Core = (() => {
     },
     "view.zoom_in": () => zoom(state.view.samplesPerPx / 1.5),
     "view.zoom_out": () => zoom(state.view.samplesPerPx * 1.5),
+    // Demo only: set the zoom to any level (mouse zoom is continuous).
+    "view.zoom_to": ({ samples_per_px }) => zoom(samples_per_px),
     "view.zoom_preset": ({ preset }) => zoom(state.view.zoomPresets[preset - 1]),
     "view.zoom_fit": ({ width_px = 1000 } = {}) => zoom(sessionEnd() / width_px),
     "view.zoom_to_selection": ({ width_px = 1000 } = {}) => {
