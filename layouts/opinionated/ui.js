@@ -19,7 +19,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { scrubDrag: true, window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
+const V = { scrubDrag: true, window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: false, changes: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };

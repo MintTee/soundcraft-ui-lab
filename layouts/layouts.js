@@ -1,8 +1,9 @@
 // Layouts the demo can show. Each one is a folder in layouts/ with its own
 // ui.js and styles.css; data.js and core.js (session and engine model) are shared.
-// "baseline" is today's SoundCraft UI: never edit it (its files are read-only).
-// Add a layout with: tools/new-layout.sh <new-id> "<name>" [<copy-from-id>]
+// "baseline" follows today's SoundCraft UI: new ideas go in their own layout.
+// "by" lists the contributors' GitHub names.
+// Add a layout with: tools/new-layout.sh <new-id> "<name>" "<your-github-name>" [<copy-from-id>]
 window.SC_LAYOUTS = [
-  { id: "baseline", name: "Baseline (today's UI)" },
-  { id: "opinionated", name: "SoundCraft Opinionated" },
+  { id: "baseline", name: "Baseline (today's UI)", by: ["MintTee"] },
+  { id: "opinionated", name: "SoundCraft Opinionated", by: ["MintTee"] },
 ];
