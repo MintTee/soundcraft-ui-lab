@@ -323,9 +323,9 @@ function snapBy(by, a, b, skip) {
 }
 // ---- Position readout beside the pointer while dragging. ----
 const posText = (s) => { const { bar, beat, ticks } = Core.barsBeats(s); return `${bar}|${beat}|${String(ticks).padStart(3, "0")} · ${Core.minSecs(s)}`; };
-function showPos(ev, text) {
+function showPos(ev, text, hint) {
   const tag = $("#postag") || document.body.appendChild(h("div", { id: "postag" }));
-  tag.textContent = text;
+  tag.replaceChildren(text, ...(hint ? [h("small", {}, hint)] : []));
   Object.assign(tag.style, { left: Math.min(ev.clientX + 14, innerWidth - tag.offsetWidth - 4) + "px", top: ev.clientY - 28 + "px" });
 }
 const hidePos = () => $("#postag")?.remove();
@@ -603,7 +603,7 @@ function laneDown(e, t, lane) {
           by = room.pos - from;
           note = room.cut ? `← Push all before · ⚠ ${Core.minSecs(room.cut)} cut at the start${room.gone ? `, ${room.gone} clip${room.gone > 1 ? "s" : ""} removed` : ""}`
             : !room.need ? "Room enough" : room.dir > 0 ? "Push all after →" : "← Push all before";
-        } else note += " (Shift: make room)";
+        }
         note += " · ";
       }
       showInsert(insert, room, moving);
@@ -611,7 +611,7 @@ function laneDown(e, t, lane) {
       els.forEach((el) => { el.style.transform = `translate(${by / S.view.samplesPerPx}px, ${dy}px)`; el.classList.toggle("bad", !ok); });
       els.forEach((el, i) => trimView(el, Core.findClip(moving[i])[1].start + by));
       lane.style.cursor = "grabbing";
-      showPos(ev, note + posText(Math.max(0, from + by)));
+      showPos(ev, note + posText(Math.max(0, from + by)), FREE ? "Snapping off" : "Ctrl: no snapping" + (spot && !SHIFT ? " · Shift: make room" : ""));
       $("#postag").classList.toggle("warn", !!room?.cut);
     } else {
       const lo = Math.min(row0, row), hi = Math.max(row0, row);
@@ -1610,7 +1610,7 @@ function rollDown(e) {
         else if (mode === "end") n[2] = Math.max(minLen, snapT(s0 + l0 + dt) - s0);
         else { const end = s0 + l0; n[1] = Math.max(0, Math.min(end - minLen, snapT(s0 + dt))); n[2] = end - n[1]; }
       }
-      showPos(ev, posText(toSample(c, mode === "end" ? out[hit][1] + out[hit][2] : out[hit][1])));
+      showPos(ev, posText(toSample(c, mode === "end" ? out[hit][1] + out[hit][2] : out[hit][1])), FREE ? "Snapping off" : "Ctrl: no snapping");
       MX.live = copy ? [...notes, ...sel.map((i) => out[i])] : out;
       if (copy) MX.sel = new Set(sel.map((_, k) => notes.length + k));
       redraw();
