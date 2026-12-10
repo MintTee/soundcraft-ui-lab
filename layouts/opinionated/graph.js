@@ -1,8 +1,9 @@
 // SoundCraft Opinionated: the Mix window is a node graph (where sound goes and what happens to
-// it) plus a fader dock (how loud). Loaded after ui.js, whose renderMix, renderBottom,
+// it) plus a fader dock (how loud). Cables are sound only: a bus (or "sum") is a node with
+// several inputs. Frames are the Edit window's groups (folders): linked controls, no sound. Loaded after ui.js, whose renderMix, renderBottom,
 // renderTabs and drawMeters it replaces.
 
-const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true }; // UI state: not in the session, not undoable
+const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true, sum: false, allSends: false }; // UI state: not in the session, not undoable
 const PLUGS = ["EQ7", "Comp", "Gate", "DeEsser", "Reverb", "Delay", "Saturator", "Limiter"];
 const MAIN_OUT = "Out 1-2";
 
@@ -12,8 +13,12 @@ const master = () => mixTracks().find((t) => t.kind === "Master");
 const busNamed = (name) => mixTracks().find((t) => t.kind === "Aux" && t.mixer.input === name);
 const parentOf = (t) => (t.kind === "Master" || t.mixer.output === MAIN_OUT ? null : busNamed(t.mixer.output));
 const membersOf = (bus) => mixTracks().filter((t) => parentOf(t) === bus);
-// The node a track is drawn in: itself, or the outermost bus box around it.
-const topOf = (t) => (parentOf(t) ? topOf(parentOf(t)) : t);
+const groups = () => S.session.tracks.filter((t) => t.kind === "Folder");
+const groupOf = (t) => t.folder && byId(t.folder);
+const groupMates = (f) => mixTracks().filter((t) => t.folder === f.id);
+// The tracks a control acts on: the whole group when it links the mix.
+const linked = (t) => (groupOf(t)?.link.mix ? groupMates(groupOf(t)).map((x) => x.id) : [t.id]);
+const word = () => (G.sum ? "sum" : "bus");
 const sendsOf = (t) => t.mixer.sends.map((send, slot) => (send && busNamed(send.bus) ? { slot, send, bus: busNamed(send.bus) } : null)).filter(Boolean);
 const isReturn = (t) => t.kind === "Aux" && !membersOf(t).length && mixTracks().some((x) => sendsOf(x).some((s) => s.bus === t));
 const hex = (t) => `rgb(${t.color.join(",")})`;
@@ -39,71 +44,85 @@ renderMix = function () {
   const world = h("div", { cls: "gworld", id: "gworld" });
   const wires = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   wires.setAttribute("class", "gwires"); wires.id = "gwires";
-  const tops = byRow(mixTracks().filter((t) => !parentOf(t)));
-  world.append(...tops.map(box), wires);
-  const tbtnG = (label, title, run) => h("button", { cls: "tbtn", title, onmousedown: (e) => e.stopPropagation(), onclick: run }, label);
+  world.append(...mixTracks().map(node), wires);
+  const tbtnG = (label, title, run, on) => h("button", { cls: "tbtn" + (on ? " on" : ""), title, onmousedown: (e) => e.stopPropagation(), onclick: run }, label);
+  const W = word()[0].toUpperCase() + word().slice(1);
   el.replaceChildren(world, h("div", { cls: "gbar" },
-    tbtnG("Bus from selection", "Put the selected tracks in a new bus (G)", () => groupSelection("mix graph button")),
+    tbtnG(`${W} from selection`, `Put the selected tracks in a new ${word()} (G)`, () => groupSelection("mix graph button")),
+    tbtnG("Group selection", "Link the selected tracks (Ctrl+G): no sound changes", () => linkSelection("mix graph button")),
     tbtnG("Tidy", "Place every node automatically again (T)", () => d("demo.graph_tidy", {}, "mix graph button")),
-    h("span", { cls: "ghint" }, "Drag empty space to move, Shift-drag to select · drag a track onto a bus · ● output, ◆ send · wheel pans, Ctrl+wheel zooms")));
-  layout(world, tops);
+    tbtnG("All sends", "Show every send cable, not only those of the hovered or selected node", () => d("demo.graph_sends", {}, "mix graph button"), G.allSends),
+    tbtnG(`Naming: ${W}`, "Call summing nodes Bus or Sum", () => d("demo.graph_naming", {}, "mix graph button")),
+    h("span", { cls: "ghint" }, `Cables carry sound; frames are groups · drag a track onto a ${word()} to route it, into a frame to group it · ● output, ◆ send`)));
+  layout(world);
   placeWorld();
   drawWires();
   // After the dock has taken its height: show the whole graph.
   if (G.fit) requestAnimationFrame(() => { if (G.fit && V.window === "mix") { G.fit = false; fitGraph(); } });
 };
 function fitGraph() {
-  const nodes = [...document.querySelectorAll("#gworld > .gnode, #gworld > .gbox")];
+  const nodes = [...document.querySelectorAll("#gworld > .gnode")];
   if (!nodes.length) return;
-  const w = Math.max(...nodes.map((n) => n.offsetLeft + n.offsetWidth)), t = Math.min(...nodes.map((n) => n.offsetTop)), b = Math.max(...nodes.map((n) => n.offsetTop + n.offsetHeight));
+  const w = Math.max(...nodes.map((n) => n.offsetLeft + n.offsetWidth)), t = Math.min(...nodes.map((n) => n.offsetTop)) - 18, b = Math.max(...nodes.map((n) => n.offsetTop + n.offsetHeight));
   const el = $("#center");
   G.zoom = Math.max(0.6, Math.min(1.2, (el.clientWidth - 48) / w, (el.clientHeight - 56) / (b - t)));
   G.pan = { x: 24, y: 44 - t * G.zoom };
   placeWorld();
 }
 
-// A bus with members is a box around them, its own strip at the right; anything else is a node.
-function box(t) {
-  const inside = t.kind === "Aux" ? membersOf(t) : [];
-  if (!inside.length) return node(t);
-  return h("div", { cls: "gbox", "data-id": t.id, "data-drop": t.id, style: { borderColor: hex(t) } },
-    h("div", { cls: "gbox-title", onmousedown: (e) => nodeDown(e, t) }, t.name),
-    h("div", { cls: "gbox-body" }, h("div", { cls: "gbox-in" }, ...inside.map(box)), node(t, true)));
-}
-
-function node(t, own) {
-  const bus = t.kind === "Aux" || t.kind === "Master";
+function node(t) {
+  const sum = t.kind === "Aux" && membersOf(t).length > 0, bus = t.kind === "Aux" || t.kind === "Master";
   const chip = (b) => h("span", { cls: "gchip " + b.type + (b.bypass ? " off" : ""), "data-block": b.id, title: "Drag to reorder or move to another track · double-click: open · right-click: more",
     onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name);
   const port = (cls, title, down) => h("span", { cls, title, onmousedown: down });
-  return h("div", { cls: "gnode" + (bus ? " bus" : "") + (own ? " own" : "") + (selected(t) ? " sel" : "") + (t.mixer.mute ? " muted" : ""), "data-node": t.id,
-    "data-id": own ? null : t.id, "data-drop": bus ? t.id : null, onmousedown: (e) => nodeDown(e, t) },
-    h("div", { cls: "ghead", style: { borderColor: hex(t) } }, h("span", { cls: "gname" }, t.name), t.mixer.solo ? h("b", { cls: "gsolo" }, "S") : null, t.mixer.mute ? h("b", { cls: "gmute" }, "M") : null,
+  const hover = (on) => () => { G.hover = on ? t.id : null; showSends(); };
+  return h("div", { cls: "gnode" + (bus ? " bus" : "") + (sum ? " sum" : "") + (selected(t) ? " sel" : "") + (t.mixer.mute ? " muted" : ""), "data-node": t.id,
+    "data-id": t.id, "data-drop": bus ? t.id : null, onmousedown: (e) => nodeDown(e, t), onmouseenter: hover(true), onmouseleave: hover(false) },
+    h("div", { cls: "ghead", style: { borderColor: hex(t) } }, sum ? h("b", { cls: "gsigma", title: `Adds its inputs (${word()})` }, "Σ") : null, h("span", { cls: "gname" }, t.name),
+      sum ? h("span", { cls: "gtag" }, word()) : null, t.mixer.solo ? h("b", { cls: "gsolo" }, "S") : null, t.mixer.mute ? h("b", { cls: "gmute" }, "M") : null,
       h("span", { cls: "gmeter", "data-g": t.id }, h("i"))),
     h("div", { cls: "gchain" }, ...Core.chainOf(t).map(chip),
       h("span", { cls: "gadd", title: "Add a block", onmousedown: (e) => e.stopPropagation(), onclick: (e) => addMenu(e, t) }, "+")),
-    t.kind === "Master" ? null : port("gout", "Output: drag to a bus or to the Master. Drop on empty space: Master", (e) => wireDown(e, t, "out")),
-    t.kind === "Master" ? null : port("gsend", "Send: drag to a bus", (e) => wireDown(e, t, "send")));
+    t.kind === "Master" ? null : port("gout", `Output: drag to a ${word()} or to the Master. Drop on empty space: Master`, (e) => wireDown(e, t, "out")),
+    t.kind === "Master" ? null : port("gsend" + (sendsOf(t).length ? " used" : ""), `Send: drag to a ${word()}`, (e) => wireDown(e, t, "send")));
 }
 
-// Columns by signal depth: tracks and buses, then effect returns, then the Master. A node that
-// was dragged stays where it was put.
-function layout(world, tops) {
-  const m = master(), cols = [tops.filter((t) => t !== m && !isReturn(t)), tops.filter((t) => t !== m && isReturn(t)), m ? [m] : []];
+// Columns by signal depth: tracks, then each level of sum, then the effect returns, then the
+// Master. Tracks that share a sum are neighbours; a sum or a return sits level with its inputs.
+// A node that was dragged stays where it was put.
+function layout(world) {
+  const m = master(), all = mixTracks().filter((t) => t !== m);
   const el = (t) => world.querySelector(`:scope > [data-id="${t.id}"]`);
-  let x = 0, tall = 0;
+  const sumDepth = (t) => (membersOf(t).length ? 1 + Math.max(...membersOf(t).map(sumDepth)) : 0);
+  const ret = 1 + Math.max(0, ...all.map(sumDepth));
+  const depth = (t) => (membersOf(t).length ? sumDepth(t) : isReturn(t) ? ret : 0);
+  // Leaves in tree order.
+  const order = [];
+  const walk = (t) => (membersOf(t).length ? byRow(membersOf(t)).forEach(walk) : order.push(t));
+  byRow(all.filter((t) => !parentOf(t))).forEach(walk);
+  const cols = [order.filter((t) => !isReturn(t))];
+  for (let i = 1; i <= ret; i++) cols[i] = all.filter((t) => depth(t) === i);
+  cols[ret + 1] = m ? [m] : [];
+  const mid = new Map();
+  const inputs = (t) => all.filter((x) => (t === m ? !parentOf(x) : parentOf(x) === t || sendsOf(x).some((y) => y.bus === t)));
+  const wanted = (t) => { const v = inputs(t).map((x) => mid.get(x.id)).filter((y) => y !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
+  let x = 0;
   cols.forEach((col, i) => {
-    let y = 0, wide = 0;
-    for (const t of col) {
+    let y = 18, wide = 0, last = null;
+    const list = i ? [...col].sort((a, b) => wanted(a) - wanted(b)) : col;
+    for (const t of list) {
       const n = el(t);
-      if (i === 2) y = Math.max(0, tall / 2 - n.offsetHeight / 2);
+      // A wider gap between groups, for the frame and its name.
+      if (!i && last) y += last.folder !== t.folder ? 26 : parentOf(last) !== parentOf(t) ? 14 : 0;
+      if (i) y = Math.max(y, wanted(t) - n.offsetHeight / 2);
       const p = G.pos[t.id] || { x, y };
       n.style.left = p.x + "px"; n.style.top = p.y + "px";
+      mid.set(t.id, p.y + n.offsetHeight / 2);
       wide = Math.max(wide, n.offsetWidth);
-      y += n.offsetHeight + 12;
+      y += n.offsetHeight + (i ? 14 : 5);
+      last = t;
     }
-    tall = Math.max(tall, y);
-    if (col.length) x += wide + 120;
+    if (col.length) x += wide + 110;
   });
 }
 const placeWorld = () => { const w = $("#gworld"); if (w) w.style.transform = `translate(${G.pan.x}px, ${G.pan.y}px) scale(${G.zoom})`; };
@@ -134,21 +153,18 @@ function path(a, b, attrs) {
   $("#gwires").append(p);
   return p;
 }
-const dropEl = (t) => $(`#gworld .gbox[data-drop="${t.id}"]`) || $(`#gworld .gnode[data-node="${t.id}"]`);
-// Output cables join top-level nodes only: inside a box, being there is the routing.
-function drawWires() {
+const dropEl = (t) => $(`#gworld .gnode[data-node="${t.id}"]`);
+function drawWires() { drawCables(); drawFrames(); }
+function drawCables() {
   const svg = $("#gwires");
   if (!svg) return;
   svg.replaceChildren();
-  const m = master();
   for (const t of mixTracks()) {
-    if (t !== m && !parentOf(t) && m) {
-      path(anchor(dropEl(t), "right"), anchor(dropEl(m), "left"), { class: "gwire", "data-src": t.id, "stroke-width": width(t.mixer.volume) });
-    }
+    const to = parentOf(t) || (t.kind === "Master" ? null : master());
+    if (to) path(anchor(dropEl(t), "right"), anchor(dropEl(to), "left"), { class: "gwire", "data-src": t.id, "stroke-width": width(t.mixer.volume) });
     for (const { slot, send, bus } of sendsOf(t)) {
-      const hot = selected(t) || selected(bus);
-      const p = path(anchor($(`#gworld .gnode[data-node="${t.id}"] .gsend`), "right"), anchor(dropEl(bus), "left"),
-        { class: "gwire send" + (hot ? " hot" : ""), "data-src": t.id, "data-send": slot, "stroke-width": width(send.db) });
+      const p = path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"),
+        { class: "gwire send", "data-src": t.id, "data-dst": bus.id, "data-send": slot, "stroke-width": width(send.db) });
       p.addEventListener("contextmenu", (e) => sendMenu(e, t, slot, bus));
       p.addEventListener("mousedown", (e) => e.stopPropagation());
       const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
@@ -156,6 +172,35 @@ function drawWires() {
       p.append(title);
     }
   }
+  showSends();
+}
+// Send cables cross everything: only those of the hovered or selected node show.
+function showSends() {
+  const on = (id) => id === G.hover || S.edit.selectedTracks.has(id);
+  document.querySelectorAll("#gwires .gwire.send").forEach((p) => p.classList.toggle("hot", G.allSends || on(+p.dataset.src) || on(+p.dataset.dst)));
+}
+// A group is framed around its neighbouring members, once for each cluster of them.
+function drawFrames(skip = []) {
+  const world = $("#gworld");
+  world.querySelectorAll(".gframe").forEach((x) => x.remove());
+  const rect = (n) => { const l = n.offsetLeft, t = n.offsetTop; return { l, t, r: l + n.offsetWidth, b: t + n.offsetHeight }; };
+  const nodes = [...world.querySelectorAll(":scope > .gnode")].map((n) => ({ id: +n.dataset.node, ...rect(n) })).filter((n) => !skip.includes(n.id));
+  for (const f of groups()) {
+    const ids = groupMates(f).map((t) => t.id), runs = [];
+    for (const n of nodes.filter((x) => ids.includes(x.id)).sort((a, b) => a.t - b.t)) {
+      const run = runs.find((q) => n.l < q.r && n.r > q.l && n.t - q.b < 30 && !nodes.some((o) => !ids.includes(o.id) && o.l < q.r && o.r > q.l && o.t < n.t && o.b > q.b));
+      if (run) Object.assign(run, { l: Math.min(run.l, n.l), r: Math.max(run.r, n.r), b: Math.max(run.b, n.b) });
+      else runs.push({ ...n });
+    }
+    world.prepend(...runs.map((q) => h("div", { cls: "gframe", "data-group": f.id, style: { left: q.l - 6 + "px", top: q.t - 18 + "px", width: q.r - q.l + 12 + "px", height: q.b - q.t + 24 + "px", borderColor: hex(f) } },
+      h("span", { cls: "gframe-name", title: "Group: linked controls, no sound. Click: select · drag: move · right-click: more", onmousedown: (e) => frameDown(e, f), oncontextmenu: (e) => groupMenu(e, f) }, f.name))));
+  }
+}
+function frameDown(e, f) {
+  if (e.button !== 0) return e.stopPropagation();
+  const mates = groupMates(f);
+  select(mates.map((t) => t.id), e.shiftKey || e.ctrlKey);
+  nodeDown({ button: 0, clientX: e.clientX, clientY: e.clientY, stopPropagation: () => e.stopPropagation() }, byId(mates[0].id));
 }
 
 // ---------------- gestures ----------------
@@ -171,8 +216,8 @@ function highlight(t) {
   document.querySelectorAll("#gworld .drop").forEach((x) => x.classList.remove("drop"));
   if (t) dropEl(t).classList.add("drop");
 }
-// Drag a node or a box: onto a bus routes it there; out of its box takes it back to the Master.
-// Elsewhere it only moves.
+// Drag a node: onto a sum (or the Master) routes it there, into a group's frame adds it to the
+// group, away from its group's frame takes it out. Otherwise it only moves.
 function nodeDown(e, t) {
   if (e.button !== 0) return;
   e.stopPropagation(); closeMenus();
@@ -181,39 +226,45 @@ function nodeDown(e, t) {
   const keep = selected(t);
   if (!keep) select([t.id]);
   // Selecting re-renders: look the elements up again.
-  const ids = (keep ? [...S.edit.selectedTracks] : [t.id]).filter((id) => byId(id)?.kind !== "Folder");
-  const moving = ids.map((id) => ({ id, el: $(`#gworld [data-id="${id}"]`) })).filter((x) => x.el && !ids.some((o) => o !== x.id && x.el.closest(`[data-id="${o}"]`)));
-  const start = moving.map((x) => toWorld(x.el.getBoundingClientRect().left, x.el.getBoundingClientRect().top));
-  let target = null, last = e;
+  const ids = keep ? [...S.edit.selectedTracks] : [t.id];
+  const moving = ids.map((id) => ({ id, el: $(`#gworld [data-id="${id}"]`) })).filter((x) => x.el);
+  const start = moving.map((x) => ({ x: x.el.offsetLeft, y: x.el.offsetTop }));
+  let target = null, group = null, left = [], last = e, framed = false;
   follow(e, (dx, dy, ev) => {
     last = ev;
-    moving.forEach((x) => { x.el.style.transform = `translate(${dx / G.zoom}px, ${dy / G.zoom}px)`; x.el.classList.add("dragging"); });
-    drawWires();
-    if (S.transport.playing) drawMeters();
+    // The frames as they are without the dragged nodes: where a drop would join or leave.
+    if (!framed) { drawFrames(moving.map((x) => x.id)); framed = true; }
+    moving.forEach((x, i) => { x.el.style.left = start[i].x + dx / G.zoom + "px"; x.el.style.top = start[i].y + dy / G.zoom + "px"; x.el.classList.add("dragging"); });
+    const frames = [...document.querySelectorAll("#gworld .gframe")];
+    const inside = (f, pad) => { const r = f.getBoundingClientRect(); return ev.clientX > r.left - pad && ev.clientX < r.right + pad && ev.clientY > r.top - pad && ev.clientY < r.bottom + pad; };
     target = t.kind === "Master" ? null : dropAt(ev, moving.map((x) => x.id));
+    const frame = target ? null : frames.find((f) => inside(f, 0));
+    group = frame && moving.some((x) => byId(x.id).folder !== +frame.dataset.group && byId(x.id).kind !== "Master") ? byId(+frame.dataset.group) : null;
+    left = target || group ? [] : moving.map((x) => x.id).filter((id) => { const own = frames.filter((f) => +f.dataset.group === byId(id).folder); return own.length && !own.some((f) => inside(f, 40)); });
     highlight(target);
-    if (target) showPos(ev, "→ " + target.name, "Release to route"); else hidePos();
+    frames.forEach((f) => f.classList.toggle("drop", !!group && +f.dataset.group === group.id));
+    // Cables follow, without redrawing the frames.
+    drawCables();
+    if (S.transport.playing) drawMeters();
+    const say = target ? [`→ ${target.name}`, "Release to route"] : group ? [`Join group ${group.name}`, "Linked controls, no sound change"] : left.length ? ["Leave group", "Routing stays"] : null;
+    if (say) showPos(ev, ...say); else hidePos();
   }, (ok, moved) => {
     hidePos();
     if (!moved) { if (keep && ids.length > 1) select([t.id]); return; }
     if (!ok) return render();
     const dx = (last.clientX - e.clientX) / G.zoom, dy = (last.clientY - e.clientY) / G.zoom;
-    const pin = (list) => list.forEach((x) => { const i = moving.indexOf(x); G.pos[x.id] = { x: start[i].x + dx, y: start[i].y + dy }; });
     if (target) {
       const tracks = moving.map((x) => x.id).filter((id) => parentOf(byId(id)) !== target && !(target.kind === "Master" && !parentOf(byId(id))));
       moving.forEach((x) => delete G.pos[x.id]);
       if (tracks.length) return d("track.output", { tracks, output: target.kind === "Master" ? "main" : target.id }, "mix graph drag");
       return render();
     }
-    // Released outside its box: out of the bus.
-    const leaving = moving.filter((x) => {
-      const p = parentOf(byId(x.id));
-      if (!p) return false;
-      const r = dropEl(p).getBoundingClientRect();
-      return last.clientX < r.left || last.clientX > r.right || last.clientY < r.top || last.clientY > r.bottom;
-    });
-    pin(moving.filter((x) => leaving.includes(x) || !parentOf(byId(x.id))));
-    if (leaving.length) return d("track.output", { tracks: leaving.map((x) => x.id), output: "main" }, "mix graph drag");
+    if (group) {
+      moving.forEach((x) => delete G.pos[x.id]);
+      return d("track.move", { tracks: moving.map((x) => x.id), before: groupMates(group)[0].id }, "mix graph drag");
+    }
+    moving.forEach((x, i) => { G.pos[x.id] = { x: start[i].x + dx, y: start[i].y + dy }; });
+    if (left.length) return d("track.remove_from_folder", { tracks: left }, "mix graph drag");
     render();
   });
 }
@@ -311,12 +362,28 @@ function sendMenu(e, t, slot, bus) {
 function groupSelection(src) {
   const tracks = [...S.edit.selectedTracks].filter((id) => !["Master", "Folder", undefined].includes(byId(id)?.kind));
   if (!tracks.length) return;
-  // A bus box and its members both selected: group the box only.
+  // A sum and its inputs both selected: take the sum only.
   const outer = tracks.filter((id) => { for (let p = parentOf(byId(id)); p; p = parentOf(p)) if (tracks.includes(p.id)) return false; return true; });
   outer.forEach((id) => delete G.pos[id]);
   d("mix.group_to_bus", { tracks: outer }, src);
 }
-Core.registerUi({ "demo.graph_tidy": () => { G.pos = {}; G.fit = true; return {}; } });
+function linkSelection(src) {
+  const tracks = [...S.edit.selectedTracks].filter((id) => !["Master", "Folder", undefined].includes(byId(id)?.kind));
+  if (tracks.length) { tracks.forEach((id) => delete G.pos[id]); d("track.move_to_new_folder", { tracks }, src); }
+}
+function groupMenu(e, f) {
+  e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
+  const ids = groupMates(f).map((t) => t.id);
+  popup([{ label: "Link faders, Solo and Mute", on: f.link.mix, run: () => d("track.group_modify", { group: f.id, mix: !f.link.mix }, "group menu") },
+    { label: "Rename…", on: false, run: () => valueBox("group name", f.name, (v) => d("track.group_modify", { group: f.id, name: v.trim() }, "group menu")) },
+    { label: `Add these tracks into a new ${word()}`, on: false, run: () => { select(ids); groupSelection("group menu"); } },
+    { label: "Ungroup", on: false, run: () => d("track.ungroup", { group: f.id }, "group menu") }], e.clientX, e.clientY, 0);
+}
+Core.registerUi({
+  "demo.graph_tidy": () => { G.pos = {}; G.fit = true; return {}; },
+  "demo.graph_naming": () => { G.sum = !G.sum; return { naming: word() }; },
+  "demo.graph_sends": () => { G.allSends = !G.allSends; return { all_sends: G.allSends }; },
+});
 addEventListener("keydown", (e) => {
   if (V.window !== "mix" || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
   const k = e.key.toLowerCase();
@@ -339,30 +406,67 @@ const MASTER_ONLY = (t) => t.kind === "Master";
 function dockStrip(t) {
   const m = t.mixer, db = Math.max(-90, m.volume);
   const knob = h("span", { cls: "gknob", style: { bottom: POS(db) * 100 + "%" } }), readout = h("span", { cls: "gdb" }, dbText(db));
-  const set = (v) => d("mix.volume", { tracks: [t.id], db: +v.toFixed(1) }, "fader dock");
-  const fader = h("div", { cls: "gfader", title: "Drag (Ctrl: fine) · double-click: 0 dB · wheel: 0.5 dB", onmousedown: (e) => {
+  // In a linked group the others move by the same amount; Ctrl moves this one alone.
+  const set = (v, alone) => {
+    const ids = alone ? [t.id] : linked(t);
+    if (ids.length > 1) d("mix.volume", { tracks: ids, delta_db: +(v - db).toFixed(1) }, "fader dock");
+    else d("mix.volume", { tracks: ids, db: +v.toFixed(1) }, "fader dock");
+  };
+  const fader = h("div", { cls: "gfader", title: "Drag (Shift: fine, Ctrl: leave the group still) · double-click: 0 dB · wheel: 0.5 dB", onmousedown: (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (e.detail === 2) return set(0, e.ctrlKey);
+    const travel = e.currentTarget.clientHeight, from = POS(db);
+    let to = db;
+    follow(e, (dx, dy) => {
+      to = DB(Math.max(0, Math.min(1, from - dy / travel * (SHIFT ? 0.25 : 1))));
+      knob.style.bottom = POS(to) * 100 + "%"; readout.textContent = dbText(to);
+      document.querySelectorAll(`#gwires .gwire:not(.send)[data-src="${t.id}"]`).forEach((p) => p.setAttribute("stroke-width", width(to)));
+    }, (ok, moved) => { if (!moved) return; if (ok) set(to, FREE); else render(); });
+  }, onwheel: (e) => { e.preventDefault(); set(Math.max(-90, db + (e.deltaY < 0 ? 0.5 : -0.5)), e.ctrlKey); } },
+    h("span", { cls: "gzero", style: { bottom: POS(0) * 100 + "%" } }), knob);
+  const btn = (cls, text, on, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, onclick: click }, text);
+  const range = (min, max, value, title, commit) => h("input", { type: "range", min, max, step: max > 1 ? 1 : 0.05, value, title, onchange: (e) => commit(+e.target.value) });
+  return h("div", { cls: "gstrip" + (selected(t) ? " sel" : "") + (MASTER_ONLY(t) ? " master-strip" : "") },
+    h("div", { cls: "gsname", style: { borderColor: hex(t) }, title: t.name, onclick: (e) => select([t.id], e.shiftKey || e.ctrlKey) }, t.name),
+    h("div", { cls: "btns" }, btn("solo", "S", m.solo, (e) => soloClick(e, linked(t), "fader dock")), btn("mute", "M", m.mute, () => d("mix.mute", { tracks: linked(t) }, "fader dock"))),
+    h("div", { cls: "gtop" }, ...m.pan.map((value, index) => range(-1, 1, value, m.pan.length > 1 ? `Pan ${index ? "right" : "left"} channel` : "Pan", (pan) => d("mix.pan", { tracks: [t.id], pan, index }, "fader dock"))),
+    ...sendsOf(t).map(({ slot, send, bus }) => h("label", { cls: "gsendrow" }, h("span", {}, `→${bus.name} ${Math.round(send.db)}`),
+      range(-60, 12, send.db, `Send to ${bus.name} (dB)`, (v) => d("mix.send_level", { track: t.id, slot, db: v }, "fader dock"))))),
+    h("div", { cls: "gfrow" }, fader, h("span", { cls: "gvmeter", "data-g": t.id }, h("i"))),
+    readout);
+}
+// A group's own strip: its fader offsets every member (like a VCA).
+function groupStrip(f) {
+  const mates = groupMates(f), ids = mates.map((t) => t.id), db = f.trim || 0;
+  const knob = h("span", { cls: "gknob", style: { bottom: POS(db) * 100 + "%" } }), readout = h("span", { cls: "gdb" }, dbText(db));
+  const set = (v) => d("mix.group_trim", { group: f.id, db: +v.toFixed(1) }, "fader dock");
+  const fader = h("div", { cls: "gfader", title: "Offsets every track of the group · double-click: 0 dB", onmousedown: (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     if (e.detail === 2) return set(0);
     const travel = e.currentTarget.clientHeight, from = POS(db);
     let to = db;
     follow(e, (dx, dy) => {
-      to = DB(Math.max(0, Math.min(1, from - dy / travel * (FREE ? 0.25 : 1))));
+      to = DB(Math.max(0, Math.min(1, from - dy / travel * (SHIFT ? 0.25 : 1))));
       knob.style.bottom = POS(to) * 100 + "%"; readout.textContent = dbText(to);
-      document.querySelectorAll(`#gwires .gwire:not(.send)[data-src="${t.id}"]`).forEach((p) => p.setAttribute("stroke-width", width(to)));
     }, (ok, moved) => { if (!moved) return; if (ok) set(to); else render(); });
-  }, onwheel: (e) => { e.preventDefault(); set(Math.max(-90, db + (e.deltaY < 0 ? 0.5 : -0.5))); } },
-    h("span", { cls: "gzero", style: { bottom: POS(0) * 100 + "%" } }), knob);
+  } }, h("span", { cls: "gzero", style: { bottom: POS(0) * 100 + "%" } }), knob);
   const btn = (cls, text, on, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, onclick: click }, text);
-  const range = (min, max, value, title, commit) => h("input", { type: "range", min, max, step: max > 1 ? 1 : 0.05, value, title, onchange: (e) => commit(+e.target.value) });
-  return h("div", { cls: "gstrip" + (selected(t) ? " sel" : "") + (MASTER_ONLY(t) ? " master-strip" : "") },
-    h("div", { cls: "gsname", style: { borderColor: hex(t) }, title: t.name, onclick: (e) => select([t.id], e.shiftKey || e.ctrlKey) }, t.name),
-    h("div", { cls: "btns" }, btn("solo", "S", m.solo, (e) => soloClick(e, [t.id], "fader dock")), btn("mute", "M", m.mute, () => d("mix.mute", { tracks: [t.id] }, "fader dock"))),
-    h("div", { cls: "gtop" }, ...m.pan.map((value, index) => range(-1, 1, value, m.pan.length > 1 ? `Pan ${index ? "right" : "left"} channel` : "Pan", (pan) => d("mix.pan", { tracks: [t.id], pan, index }, "fader dock"))),
-    ...sendsOf(t).map(({ slot, send, bus }) => h("label", { cls: "gsendrow" }, h("span", {}, `→${bus.name} ${Math.round(send.db)}`),
-      range(-60, 12, send.db, `Send to ${bus.name} (dB)`, (v) => d("mix.send_level", { track: t.id, slot, db: v }, "fader dock"))))),
-    h("div", { cls: "gfrow" }, fader, h("span", { cls: "gvmeter", "data-g": t.id }, h("i"))),
-    readout);
+  return h("div", { cls: "gstrip group", style: { borderColor: hex(f) } },
+    h("div", { cls: "gsname", style: { borderColor: hex(f) }, title: "Group " + f.name, onclick: () => select(ids) }, f.name),
+    h("div", { cls: "btns" }, btn("solo", "S", mates.every((t) => t.mixer.solo), (e) => soloClick(e, ids, "fader dock")), btn("mute", "M", mates.every((t) => t.mixer.mute), () => d("mix.mute", { tracks: ids }, "fader dock"))),
+    h("div", { cls: "gtop" }, h("span", { cls: "gtag" }, "group"),
+      h("button", { cls: "tbtn", title: "Group automation, in the Edit window", onclick: () => { d("window.edit", {}, "fader dock"); d("demo.automation_editor", { track: f.id }, "fader dock"); } }, "Auto")),
+    h("div", { cls: "gfrow" }, fader), readout);
+}
+// A group's strip follows its last member shown.
+function dockStrips() {
+  const tracks = dockTracks();
+  return tracks.flatMap((t, i) => {
+    const f = groupOf(t);
+    return f && f.link.mix && !tracks.slice(i + 1).some((x) => x.folder === f.id) ? [dockStrip(t), groupStrip(f)] : [dockStrip(t)];
+  });
 }
 const baseBottom = renderBottom;
 renderBottom = function () {
@@ -370,9 +474,9 @@ renderBottom = function () {
   if (V.window !== "mix") { el.classList.remove("gdock"); return baseBottom(); }
   el.className = "bottom gdock";
   el.style.height = "";
-  const tracks = dockTracks(), all = !mixTracks().some((t) => selected(t) && t.kind !== "Master");
+  const all = !mixTracks().some((t) => selected(t) && t.kind !== "Master");
   el.replaceChildren(h("div", { cls: "gdock-head" }, h("b", {}, "Faders"), h("span", {}, all ? "all tracks · select nodes to narrow" : "selection")),
-    h("div", { cls: "gstrips" }, ...tracks.map(dockStrip)));
+    h("div", { cls: "gstrips" }, ...dockStrips()));
 };
 const baseTabs = renderTabs;
 renderTabs = function () {
@@ -480,6 +584,9 @@ drawMeters = function () {
   [["Snare", "Verb", -14], ["Toms", "Verb", -16], ["Keys", "Verb", -18], ["Lead", "Verb", -12], ["Lead", "Delay", -16],
     ["Vox", "Verb", -13], ["Vox", "Delay", -15], ["BVs", "Verb", -10], ["Gtr R", "Delay", -20], ["Drums", "Smash", -9], ["Bass", "Smash", -18]]
     .forEach(([from, to, db]) => Core.dispatch("mix.send", { track: named(from).id, bus: named(to).id, level_db: db }, "demo setup"));
+  // Groups are the Edit window's folders: linked controls, no sound.
+  [["Kit", ["Kick", "Snare", "Hats", "Toms", "Overheads"]], ["Gtr pair", ["Gtr L", "Gtr R"]], ["Harmonies", ["Harm Hi", "Harm Lo"]]]
+    .forEach(([name, list]) => Core.dispatch("track.move_to_new_folder", { tracks: list.map((n) => named(n)?.id ?? S.session.tracks.find((t) => t.name === n).id), name }, "demo setup"));
   S.undo.length = undo;
   S.edit.selectedTracks = new Set(); // so that the dock opens with every fader
 })();

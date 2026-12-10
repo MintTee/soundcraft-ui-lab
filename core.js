@@ -690,6 +690,16 @@ const Core = (() => {
       ts.forEach((t) => { t.mixer.output = bus.mixer.input; });
       return { bus: bus.id, name: bus.name, tracks: ts.length };
     },
+    // Demo only: a group's fader offsets every member, like a VCA. f.trim is the offset.
+    "mix.group_trim": (p) => {
+      const [f] = trackRefs({ tracks: [p.group] });
+      if (!f || f.kind !== "Folder") return { ok: false, note: "not a group" };
+      snapshot("Group Fader");
+      const db = clamp(p.db, -144, 12), by = db - (f.trim || 0);
+      f.trim = db;
+      state.session.tracks.filter((t) => t.folder === f.id).forEach((t) => { t.mixer.volume = clamp(t.mixer.volume + by, -144, 12); });
+      return { group: f.name, db };
+    },
     // Demo only: move a block to another track's chain, with its curve.
     "chain.transfer": (p) => {
       const [from] = trackRefs({ tracks: [p.from] }), [to] = trackRefs({ tracks: [p.track] });

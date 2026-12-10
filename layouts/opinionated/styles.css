@@ -490,8 +490,8 @@ button { font: inherit; color: inherit; }
 .gworld > .gnode, .gworld > .gbox { position: absolute; }
 .gwires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 2; }
 .gwire { fill: none; stroke: #6d7d92; opacity: .85; stroke-linecap: round; }
-.gwire.send { stroke-dasharray: 7 6; opacity: .3; pointer-events: stroke; cursor: context-menu; }
-.gwire.send:hover, .gwire.send.hot { opacity: 1; }
+.gwire.send { stroke-dasharray: 7 6; opacity: 0; pointer-events: none; cursor: context-menu; }
+.gwire.send.hot { opacity: .95; pointer-events: stroke; }
 .gwire.flow { stroke-dasharray: 16 5; stroke-linecap: butt; animation: gflow .5s linear infinite; }
 .gwire.send.flow { stroke-dasharray: 7 6; animation-duration: 1s; }
 @keyframes gflow { to { stroke-dashoffset: -21; } }
@@ -500,15 +500,18 @@ button { font: inherit; color: inherit; }
 .graph { cursor: grab; }
 .graph.panning, .graph.panning * { cursor: grabbing; }
 .gwire.rubber { stroke: #8cc4ff; opacity: 1; }
-.gbox { border: 1px solid; border-radius: 8px; background: #ffffff08; width: max-content; }
-.gbox-title { padding: 3px 10px; font-weight: 700; font-size: 11px; letter-spacing: .5px; text-transform: uppercase; color: var(--text-dim); cursor: grab; }
-.gbox-body { display: flex; align-items: center; gap: 36px; padding: 2px 10px 10px; }
-.gbox-in { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+.gframe { position: absolute; border: 1px dashed; border-radius: 8px; background: #ffffff07; }
+.gframe-name { position: absolute; left: 8px; top: 1px; font-size: 10px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--text-dim); cursor: grab; white-space: nowrap; }
+.gframe.drop { border-style: solid; background: #e0b05022; }
+.gsigma { color: #8cc4ff; }
+.gtag { font-size: 9px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
+.gnode.sum { border-color: #5c80a8; border-radius: 14px; }
+.gnode.sum .ghead { border-radius: 13px 0 0 13px; }
 .gnode { display: flex; align-items: center; position: relative; background: var(--panel-2); border: 1px solid #4a4a4a; border-radius: 6px; width: max-content; padding-right: 10px; cursor: grab; }
 .gnode.bus { background: #283039; }
 .gnode.sel { border-color: #8cc4ff; box-shadow: 0 0 0 1px #8cc4ff; }
 .gnode.muted { opacity: .55; }
-.gbox.drop, .gnode.drop { outline: 3px solid #e0b050; outline-offset: 2px; }
+.gnode.drop { outline: 3px solid #e0b050; outline-offset: 2px; }
 .dragging { opacity: .75; z-index: 3; pointer-events: none; }
 .ghead { display: flex; align-items: center; gap: 6px; padding: 5px 8px; min-width: 130px; align-self: stretch; border-left: 4px solid; border-radius: 5px 0 0 5px; }
 .gname { font-weight: 700; flex: 1; }
@@ -525,7 +528,8 @@ button { font: inherit; color: inherit; }
 .gmark { width: 3px; height: 18px; background: #e0b050; border-radius: 2px; }
 .gout, .gsend { position: absolute; width: 11px; height: 11px; right: -6px; cursor: crosshair; z-index: 3; background: #9fb4d0; border: 1px solid #111; }
 .gout { top: calc(50% - 10px); border-radius: 50%; }
-.gsend { top: calc(50% + 8px); transform: rotate(45deg) scale(.85); background: #c9a0e0; }
+.gsend { top: calc(50% + 8px); transform: rotate(45deg) scale(.85); background: #1b1b1b; border-color: #c9a0e0; }
+.gsend.used { background: #c9a0e0; }
 .gbar { position: absolute; left: 0; top: 0; right: 0; padding: 8px 10px; background: #1b1b1be6; display: flex; gap: 8px; align-items: center; z-index: 5; }
 .ghint { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .glasso { position: fixed; border: 1px solid #8cc4ff; background: #3d7fd030; z-index: 90; pointer-events: none; }
@@ -534,6 +538,8 @@ button { font: inherit; color: inherit; }
 .gstrips { display: flex; gap: 4px; padding: 6px 8px; overflow-x: auto; min-height: 0; }
 .gstrip { width: 78px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid transparent; border-radius: 4px; padding: 3px; font-size: 11px; min-height: 0; }
 .gstrip.sel { border-color: #8cc4ff; }
+.gstrip.group { background: #1f1f1f; border-style: dashed; }
+.gstrip.group .gtop { gap: 6px; }
 .gstrip.master-strip { margin-left: 14px; background: #283039; }
 .gsname { align-self: stretch; text-align: center; border-bottom: 3px solid; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; cursor: pointer; }
 .gstrip input[type=range] { width: 70px; margin: 0; height: 12px; }
