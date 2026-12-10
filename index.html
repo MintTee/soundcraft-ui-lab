@@ -11,6 +11,7 @@
 .layout-pick select { font: inherit; background: #1b2026; color: inherit; border: 1px solid #3a424c; border-radius: 3px; }
 .layout-pick .by { color: #e0b050; }
 .layout-pick a { color: #8cc4ff; }
+.layout-pick .local { background: #e0b050; color: #101418; font-weight: 700; border-radius: 3px; padding: 0 5px; }
 </style>
 </head>
 <body>
@@ -37,7 +38,7 @@
 </div>
 <script src="data.js"></script>
 <script src="core.js"></script>
-<div class="layout-pick" id="layout-pick"><label for="layout-sel">Layout</label><select id="layout-sel"></select><span class="by" id="layout-by"></span><a href="https://github.com/MintTee/soundcraft-ui-lab" target="_blank" rel="noopener">Fork on GitHub</a></div>
+<div class="layout-pick" id="layout-pick"><label for="layout-sel">Layout</label><select id="layout-sel"></select><span class="by" id="layout-by"></span><span class="local" id="layout-local" hidden>LOCAL COPY</span><a href="https://github.com/MintTee/soundcraft-ui-lab" target="_blank" rel="noopener">Fork on GitHub</a></div>
 <script src="layouts/layouts.js"></script>
 <script>
 // Pick the layout: ?layout=<id>, else the last one used, else the first draft.
@@ -51,6 +52,8 @@
   const sel = document.getElementById("layout-sel");
   for (const l of L) sel.add(new Option(l.name, l.id, false, l.id === id));
   sel.onchange = () => { location.search = "?layout=" + encodeURIComponent(sel.value); };
+  // Opened from disk: say so, to tell it apart from the published site.
+  document.getElementById("layout-local").hidden = location.protocol !== "file:";
   document.getElementById("layout-by").textContent = "by " + (L[ids.indexOf(id)].by || []).join(", ");
   document.title = "SoundCraft UI Demo · " + L[ids.indexOf(id)].name;
   const css = document.createElement("link");

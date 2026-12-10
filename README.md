@@ -37,8 +37,8 @@ Pick one at the top right of the page, or link to it with `?layout=<id>`.
    tools/new-layout.sh my-idea "My idea" "<your-github-name>" opinionated
    ```
 
-4. **Edit** `layouts/my-idea/ui.js` and `styles.css`. Open `index.html` in a browser: there is no
-   build step and nothing to install (the script above needs bash and Python 3).
+4. **Edit** `layouts/my-idea/ui.js` and `styles.css`. Preview with `tools/preview.sh my-idea`, or
+   open `index.html` in a browser, and reload after each edit. There is no build step.
 5. **List your changes** in `layouts/my-idea/changes.js`, each with what changed and why.
 6. **Share it:** push, then open a pull request or just send your Pages link.
 
