@@ -394,6 +394,7 @@ if (["Smart", "Selector", "Grabber", "Trim"].includes(S.edit.tool)) S.edit.tool 
 function laneDown(e, t, lane) {
   if (e.button !== 0 || S.edit.tool !== "Pointer") return;
   e.preventDefault();
+  V.trackFocus = false;
   const j = jointAt(e, t, lane);
   if (j) return jointDown(e, t, lane, j);
   if (e.target.closest(".trim")) return trimDown(e, t, e.target.closest(".clip"), e.target.classList.contains("l"));
@@ -455,22 +456,24 @@ function laneDown(e, t, lane) {
   const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
   addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
 }
-// Height in pixels: folded = one row; otherwise the dragged height, or the preset.
+// Height in pixels: the dragged height, or the preset. The smallest height (22 px)
+// is the folded state: one row with the name, Solo and Mute.
 const FOLDED = 22;
-const trackHeight = (t) => (t.collapsed ? FOLDED : t.heightPx ?? HEIGHTS[t.height] ?? 96);
-// Drag the bottom edge of a track to resize it; Alt or a multi-track selection resizes all selected.
-// Snaps softly to the preset heights (within 6 px). Escape cancels.
+const trackHeight = (t) => t.heightPx ?? HEIGHTS[t.height] ?? 96;
+const SNAPS = [FOLDED, 44, 64, 96, 140, 200];
+// Drag the bottom edge of a track to resize it; on a selected track, all selected
+// tracks follow. Snaps softly to SNAPS (within 6 px). Escape cancels.
 function resizeDown(e, t) {
   e.preventDefault(); e.stopPropagation();
-  const ids = (e.altKey || S.edit.selectedTracks.size > 1) && S.edit.selectedTracks.has(t.id) ? [...S.edit.selectedTracks] : [t.id];
+  const ids = S.edit.selectedTracks.has(t.id) ? [...S.edit.selectedTracks] : [t.id];
   const rows = ids.map((id) => document.querySelector(`#tracks-scroll .track[data-track="${id}"]`)).filter(Boolean);
   const h0 = trackHeight(t), y0 = e.clientY;
   let hNew = h0;
   dragging = true;
   const set = (px) => rows.forEach((r) => r.querySelectorAll(".track-head, .lane").forEach((x) => { x.style.height = px + "px"; }));
   const move = (ev) => {
-    hNew = Math.min(400, Math.max(26, h0 + ev.clientY - y0));
-    const near = Object.values(HEIGHTS).find((v) => Math.abs(v - hNew) <= 6);
+    hNew = Math.min(400, Math.max(FOLDED, h0 + ev.clientY - y0));
+    const near = SNAPS.find((v) => Math.abs(v - hNew) <= 6);
     if (near) hNew = near;
     set(hNew);
   };
@@ -492,7 +495,7 @@ function folderRow(f, grid) {
     onclick: () => d("track.group_modify", { group: f.id, [key]: !f.link[key] }, "folder header") }, label);
   const head = h("div", { cls: "track-head folder-head", style: { height: ht + "px" } },
     h("div", { cls: "strip", style: { background: rgb(f.color) } }),
-    h("div", { cls: "body" + (f.collapsed ? " folded" : "") },
+    h("div", { cls: "body" + (ht <= FOLDED ? " folded" : "") },
       h("div", { cls: "namerow" },
         h("span", { cls: "fold", title: f.open ? "Close the folder" : "Open the folder", onclick: () => d("track.folder_toggle", { track: f.id }, "folder header") }, f.open ? "▾" : "▸"),
         h("div", { cls: "name", onclick: () => selectRange([f.id], S.edit.selection.start, S.edit.selection.end, "folder header") }, f.name),
@@ -527,6 +530,22 @@ function trackRows(grid) {
   flush();
   return out;
 }
+// Track selection from the headers: click selects one, Ctrl adds or removes,
+// Shift selects the range from the last clicked track. Ctrl+A then selects all tracks.
+function trackClick(e, t) {
+  V.trackFocus = true;
+  const vis = visTracks().map((x) => x.id);
+  let ids;
+  if (e.ctrlKey || e.metaKey) {
+    const s = new Set(S.edit.selectedTracks);
+    if (s.has(t.id)) s.delete(t.id); else s.add(t.id);
+    ids = [...s]; V.trackAnchor = t.id;
+  } else if (e.shiftKey && vis.includes(V.trackAnchor)) {
+    const a = vis.indexOf(V.trackAnchor), b = vis.indexOf(t.id);
+    ids = vis.slice(Math.min(a, b), Math.max(a, b) + 1);
+  } else { ids = [t.id]; V.trackAnchor = t.id; }
+  d("edit.select", { tracks: ids }, "track header");
+}
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
   // A folder's Mix link: its Solo and Mute act on all its tracks.
@@ -546,12 +565,11 @@ function trackRow(t, grid) {
   const views = t.kind === "Instrument" ? ["notes", "blocks", "volume"] : t.kind === "Audio" ? ["waveform", "blocks", "volume"] : ["volume", "pan", "mute"];
   const head = h("div", { cls: "track-head", style: { height: ht + "px" } },
     h("div", { cls: "strip", style: { background: rgb(t.color) } }),
-    h("div", { cls: "body" + (t.collapsed ? " folded" : "") },
+    h("div", { cls: "body" + (ht <= FOLDED ? " folded" : "") },
       h("div", { cls: "namerow" },
-        h("span", { cls: "fold", title: t.collapsed ? "Open the track" : "Fold the track to one row", onclick: () => d("track.collapse", { tracks: [t.id] }, "track header") }, t.collapsed ? "▸" : "▾"),
-        h("div", { cls: "name", onclick: () => d("edit.select", { tracks: [t.id] }, "track header") }, t.name),
+        h("div", { cls: "name", title: "Click: select. Ctrl: add or remove. Shift: range. Then Ctrl+A: all tracks", onclick: (e) => trackClick(e, t) }, t.name),
         h("span", { cls: "hidebtn", title: "Hide the track (a divider keeps its place)", onclick: () => d("track.hide", { tracks: [t.id], hidden: true }, "track header") }, "hide"),
-        t.collapsed ? headerButtons(t, true) : null),
+        ht <= FOLDED ? headerButtons(t, true) : null),
       ht >= 40 ? headerButtons(t) : null,
       ht >= 64 ? h("div", { cls: "dd", onclick: (ev) => choose(ev, views, t.view, (v) => d("track.view", { tracks: [t.id], view: v }, "track header")) }, t.view) : null,
       ht >= 90 ? h("div", { cls: "dyn" }, h("span", { cls: "dd", style: { flex: "0 0 18px", padding: 0 }, onclick: () => d("demo.stub", { title: "Track menu" }, "track header") }, "✱"),
@@ -590,7 +608,7 @@ function trackRow(t, grid) {
     head.querySelector(".namerow").append(h("span", { cls: "hidebtn", title: `Take out of ${f.name}`, onclick: () => d("track.remove_from_folder", { tracks: [t.id] }, "track header") }, "out"));
   }
   return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : "") + (f ? " member" : ""), "data-track": t.id }, head, lane,
-    h("div", { cls: "resize", title: "Drag to resize (Alt: all selected tracks)", onmousedown: (e) => resizeDown(e, t) }));
+    h("div", { cls: "resize", title: "Drag to resize; all selected tracks follow. Smallest = folded", onmousedown: (e) => resizeDown(e, t) }));
 }
 
 // Fake waveforms: a pattern per track name, seeded so it is the same every frame.
@@ -856,6 +874,12 @@ addEventListener("keydown", (e) => {
     if (openMenu) closeMenus();
     else if (V.dialog) closeDialog();
     else if (V.floats.length) d("window.close", {}, "key Escape");
+    return;
+  }
+  // After a click on a track name, Ctrl+A selects all tracks (not all clips).
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === "a" && V.trackFocus) {
+    e.preventDefault();
+    d("edit.select", { tracks: visTracks().map((x) => x.id) }, "key C-a (tracks)");
     return;
   }
   const k = (e.ctrlKey || e.metaKey ? "C-" : "") + (e.shiftKey && (e.ctrlKey || e.metaKey) ? "S-" : "") + e.key;

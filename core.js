@@ -212,7 +212,7 @@ const Core = (() => {
     // height: a preset name, or (demo extension) a number of pixels.
     "track.height": (p) => {
       trackRefs(p).forEach((t) => {
-        if (typeof p.height === "number") { t.heightPx = clamp(Math.round(p.height), 26, 400); t.collapsed = false; }
+        if (typeof p.height === "number") t.heightPx = clamp(Math.round(p.height), 22, 400); // 22 px = folded to one row
         else { t.height = cap(p.height); delete t.heightPx; }
       });
       return { height: p.height };
@@ -268,12 +268,6 @@ const Core = (() => {
       if (p.edit !== undefined) f.link.edit = !!p.edit;
       if (p.mix !== undefined) f.link.mix = !!p.mix;
       return { edit: f.link.edit, mix: f.link.mix };
-    },
-    // Demo only: fold a track to one row, or open it again.
-    "track.collapse": (p) => {
-      const ts = trackRefs(p), on = p.collapsed ?? !ts.every((t) => t.collapsed);
-      ts.forEach((t) => { t.collapsed = on; });
-      return { collapsed: on };
     },
 
     "markers.recall": ({ number }) => {
