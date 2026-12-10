@@ -195,7 +195,6 @@ button { font: inherit; color: inherit; }
 /* Scrub. */
 .ph-arrow { cursor: ew-resize; pointer-events: auto; z-index: 3; }
 .ph-arrow.scrubbing { background: #ffd27f; }
-.scrub-pill { font-size: 10px; white-space: nowrap; }
 /* Files tab. */
 .ptable.files tr[draggable] { cursor: grab; }
 .ptable.files td.unused { color: #e0b050; }

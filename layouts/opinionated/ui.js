@@ -28,7 +28,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { scrubDrag: true, window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
+const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };
@@ -55,7 +55,6 @@ Core.registerUi({
   "ui.dock.reset": () => { V.left = V.right = true; V.bottom = "midi"; return {}; },
   "demo.dock.toggle": ({ side }) => { V[side] = !V[side]; return { [side]: V[side] }; },
   "demo.clip_filter": ({ text }) => { V.filter = text; return { text }; },
-  "demo.scrub_toggle": () => { V.scrubDrag = !V.scrubDrag; return { scrub_on_drag: V.scrubDrag }; },
   "demo.debug.toggle": () => { V.debug = !V.debug; return { open: V.debug }; },
   "demo.changes.toggle": () => { V.changes = !V.changes; return { open: V.changes }; },
   "demo.plugin_window": ({ track, slot, plugin }) => (plugin ? float("plugin", `${track} · ${plugin}`) : stub(`Insert ${"ABCDE"[slot]} on ${track}: plug-in menu`, "demo.plugin_window")),
@@ -166,9 +165,6 @@ function renderToolbar() {
   const e = S.edit, t = S.transport, c = counterParts();
   const tool = (n, label) => tbtn(icon(n), "edit.tool", { tool: n }, e.tool.toLowerCase() === n, "", label);
   $("#toolbar").replaceChildren(
-    h("div", { cls: "tgroup col" },
-      h("div", { cls: "row" }, h("button", { cls: "pill scrub-pill" + (V.scrubDrag ? "" : " off"), title: "On: dragging the playhead scrubs. Off: hold Alt to scrub. Alt-drag on the rulers or tracks always scrubs.",
-        onclick: () => d("demo.scrub_toggle", {}, "toolbar") }, V.scrubDrag ? "Scrub on drag" : "Scrub with Alt"))),
     h("div", { cls: "lcd", onclick: () => d("view.main_counter", { format: "min_secs" }, "toolbar") },
       h("div", { cls: "big", id: "lcd-main" }, c.main),
       h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "Start"), h("span", { id: "lcd-start", title: "Double-click to type a position (Enter)", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => { ev.stopPropagation(); positionBox(); } }, c.start), h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)),
@@ -1064,17 +1060,16 @@ function clipItems(clips, src) {
 }
 // Drag on the rulers: up/down zooms around where the drag started, sideways scrolls.
 // Scrub: the playhead follows the pointer (the real app plays the audio under it). Alt-drag on
-// the rulers or the tracks always scrubs; dragging the playhead scrubs when "Scrub on drag" is
-// on, otherwise it only moves the playhead.
+// the rulers or the tracks scrubs, and so does dragging the playhead.
 function scrub(e, src) {
   e.preventDefault(); e.stopPropagation();
   const lane = $(".ruler-lanes"), at = (ev) => Math.max(0, Math.round(xs(ev.clientX - lane.getBoundingClientRect().left)));
-  const arrow = $("#ph-arrow"), live = src !== "playhead drag" || V.scrubDrag || e.altKey;
-  arrow?.classList.add(live ? "scrubbing" : "moving");
+  const arrow = $("#ph-arrow");
+  arrow?.classList.add("scrubbing");
   S.transport.playhead = at(e); tick();
   follow(e, (dx, dy, ev) => { S.transport.playhead = at(ev); tick(); }, () => {
     V.rulerDragged = true; setTimeout(() => { V.rulerDragged = false; }, 0);
-    d("transport.locate", { at: S.transport.playhead }, live ? "scrub (" + src + ")" : src);
+    d("transport.locate", { at: S.transport.playhead }, "scrub (" + src + ")");
   });
 }
 function rulerDown(e) {
