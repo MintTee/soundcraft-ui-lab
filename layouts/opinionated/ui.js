@@ -392,6 +392,10 @@ function laneDown(e, t, lane) {
   if (e.target.closest(".trim")) return trimDown(e, t, e.target.closest(".clip"), e.target.classList.contains("l"));
   const vis = visTracks(), row0 = vis.indexOf(t), at0 = laneAt(e, lane), x0 = e.clientX, y0 = e.clientY;
   const clipEl = e.target.closest(".clip"), clipId = clipEl ? +clipEl.dataset.clip : null;
+  if (e.detail === 2 && clipId === null && t.kind === "Instrument") { // double-click on empty space: a one-bar clip
+    const bar = Core.samplesPerBar();
+    return newMidiClip(t.id, Math.floor(at0 / bar) * bar, null, "double-click");
+  }
   const covered = movableAt(t, at0);
   const moving = e.target.closest(".cbar") ? (covered && covered.includes(clipId) ? covered : [clipId]) : covered;
   const before = { tracks: [...S.edit.selectedTracks], sel: { ...S.edit.selection }, clips: new Set(S.edit.selectedClips) };
@@ -612,6 +616,11 @@ function trackRow(t, grid) {
   }
   lane.append(h("div", { cls: "playhead", style: { left: sx(S.transport.playhead) + "px", display: S.transport.playing ? "" : "none" } }));
   lane.onmousedown = (e) => laneDown(e, t, lane);
+  if (t.kind === "Instrument") lane.oncontextmenu = (e) => {
+    e.preventDefault(); closeMenus(); openMenu = "dropdown";
+    const at = snap(laneAt(e, lane)), sel = S.edit.selection, inSel = S.edit.selectedTracks.has(t.id) && sel.end > sel.start && at >= sel.start && at <= sel.end;
+    popup([{ label: inSel ? "New MIDI Clip from Selection" : "New MIDI Clip (1 bar)", run: () => (inSel ? newClipsFromSelection("right-click") : newMidiClip(t.id, at, null, "right-click")) }], e.clientX, e.clientY, 0);
+  };
   // A file dragged from the Files tab lands where it is dropped (audio tracks only).
   lane.ondragover = (e) => { if (t.kind === "Audio" && e.dataTransfer.types.includes("text/x-sc-source")) { e.preventDefault(); lane.classList.add("drop"); } };
   lane.ondragleave = () => lane.classList.remove("drop");
@@ -795,12 +804,28 @@ function drawRoll() {
   });
   if (MX.box) { const [a, b, x2, y2] = MX.box; g.strokeStyle = "#8cc4ff"; g.fillStyle = "#8cc4ff22"; g.fillRect(a, b, x2 - a, y2 - b); g.strokeRect(a + 0.5, b + 0.5, x2 - a, y2 - b); }
 }
+// New MIDI clips: from a time selection (Enter, right-click, Ctrl+K "New MIDI Clip"), by a
+// double-click on an empty instrument lane (one bar), or from the empty MIDI Editor. The new
+// clip is selected and opens in the MIDI Editor.
+function newMidiClip(trackId, a, b, src) {
+  const r = d("midi.new_clip", { track: trackId, start: a, end: b ?? a + Core.samplesPerBar() }, src);
+  if (r.ok === false) return r;
+  const [t, c] = Core.findClip(r.clip);
+  V.bottom = "midi";
+  selectRange([t.id], c.start, c.start + c.length, src);
+  return r;
+}
+function newClipsFromSelection(src) {
+  const sel = S.edit.selection, ins = visTracks().filter((t) => S.edit.selectedTracks.has(t.id) && t.kind === "Instrument");
+  ins.forEach((t) => newMidiClip(t.id, sel.start, sel.end > sel.start ? sel.end : null, src));
+  return ins.length > 0;
+}
 function rollDown(e) {
   if (e.button !== 0) return;
   e.preventDefault();
   MX.focus = true; V.trackFocus = false;
   const pc = midiClip();
-  if (!pc) return d("midi.new_clip", { at: S.transport.playhead }, "midi editor");
+  if (!pc) { const t = midiTrack(), bar = Core.samplesPerBar(); return t && newMidiClip(t.id, Math.floor(S.transport.playhead / bar) * bar, null, "midi editor"); }
   const [, c] = pc, cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, rollH = cv.height - VEL_H;
   const notes = c.notes.map((n) => [...n]), redraw = () => drawRoll();
   if (x < KB && y < rollH) { // piano keys: drag up/down zooms pitch around the start
@@ -1057,6 +1082,7 @@ function menuLeaves() {
   const out = [];
   const walk = (items, path) => items.forEach((it) => it.items ? walk(it.items, [...path, it.label]) : it.id && out.push({ ...it, path: path.join(" › ") }));
   [APP_MENU, ...SC_MENUS].forEach((m) => walk(m.items, [m.label]));
+  out.push({ label: "New MIDI Clip", id: "midi.new_clip", path: "Clip (from the time selection, or one bar)", shortcut: "Enter" });
   return out;
 }
 function paletteQuery() {
@@ -1090,6 +1116,7 @@ function paletteItems() {
   return out;
 }
 function runCommand(it) {
+  if (it.id === "midi.new_clip" && newClipsFromSelection("search")) return;
   const r = d(it.id, {}, "search");
   if (r && r.note === "not mocked in demo" && /(\.\.\.|…)$/.test(it.label)) { V.dialog = { title: it.label.replace(/(\.\.\.|…)$/, ""), id: it.id }; render(); }
 }
@@ -1226,6 +1253,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }
   if (rollKey(e)) return;
+  if (e.key === "Enter" && !e.ctrlKey && !e.altKey && V.window === "edit" && newClipsFromSelection("key Enter")) { e.preventDefault(); return; }
   if (e.key === "Escape") {
     e.preventDefault();
     if (openMenu) closeMenus();

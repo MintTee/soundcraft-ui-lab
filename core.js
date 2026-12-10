@@ -325,6 +325,21 @@ const Core = (() => {
       if (end * spt > c.length) c.length = Math.ceil(end / (960 * state.session.meter[0])) * 960 * state.session.meter[0] * spt;
       return { clip: c.id, notes: c.notes.length, length: Math.round(c.length) };
     },
+    // {track?, start?, end?, at?}: an empty MIDI clip. Without start/end: the time selection,
+    // or one bar at `at` (default: the insertion point).
+    "midi.new_clip": (p = {}) => {
+      const pick = p.track !== undefined ? trackRefs({ tracks: [p.track] }) : state.session.tracks.filter((t) => state.edit.selectedTracks.has(t.id));
+      const t = pick.find((x) => x.kind === "Instrument") || (p.track === undefined && state.session.tracks.find((x) => x.kind === "Instrument"));
+      if (!t) return { ok: false, note: "no instrument track" };
+      const sel = state.edit.selection, ranged = p.start === undefined && p.at === undefined && sel.end > sel.start;
+      const a = Math.max(0, Math.round(p.start ?? p.at ?? sel.start)), b = Math.round(p.end ?? (ranged ? sel.end : a + samplesPerBar()));
+      if (b <= a) return { ok: false, note: "empty range" };
+      snapshot("New MIDI Clip");
+      const id = Math.max(...state.session.tracks.flatMap((x) => [x.id, ...x.clips.map((c) => c.id)])) + 1;
+      t.clips.push({ id, name: t.name, start: a, length: b - a, kind: "Midi", notes: [] });
+      t.clips.sort((x, y) => x.start - y.start);
+      return { clip: id, track: t.id, start: a, end: b };
+    },
     "midi.reverse": () => midiEdit("Reverse Notes", null, (notes, clip) => {
       const ticks = clip.length / samplesPerBeat() * 960;
       notes.forEach((n) => { n[1] = Math.max(0, Math.round(ticks - n[1] - n[2])); });
