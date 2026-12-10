@@ -1614,6 +1614,7 @@ function drawAutoEditor() {
     lane.append(h("div", { cls: "ghost", style: { left: sx(c.start) + "px", width: w + "px" } }, h("span", {}, c.name), cv));
     if (sx(c.start) < r.width && sx(c.start) + w > 0) paintClip(cv, t, c, Math.max(1, Math.min(16000, Math.round(w))), cv.clientHeight || lane.clientHeight);
   }
+  if (!S.transport.playing && sel.end <= sel.start) lane.append(h("div", { cls: "ae-cursor", style: { left: sx(sel.start) + "px" } }));
   lane.append(h("div", { cls: "playhead", style: { left: sx(S.transport.playhead) + "px", display: S.transport.playing ? "" : "none" } }));
   const def = param === "volume" ? t.mixer.volume : param === "pan" ? Math.round((t.mixer.pan[0] || 0) * 100) : +!!t.mixer.mute;
   const cv = makeCurve({ host: lane, kind: param, pts: (t.auto && t.auto[param]) || [], def, top: AE_PAD, h: lane.clientHeight - AE_PAD * 2, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
@@ -1621,8 +1622,15 @@ function drawAutoEditor() {
   const at = (e) => { const b = lane.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
   lane.onmousedown = (e) => {
     if (e.button !== 0) return;
-    if (e.altKey && !cv.hit(...at(e))) return scrub(e, "Alt-drag on automation"); // Alt-click a point deletes it
-    cv.down(e, ...at(e), cv.hit(...at(e)));
+    const [x, y] = at(e), hh = cv.hit(x, y);
+    if (e.altKey && !hh) return scrub(e, "Alt-drag on automation"); // Alt-click a point deletes it
+    cv.down(e, x, y, hh); // on empty space a drag draws freehand, and a click places the playhead
+    if (!hh) follow(e, () => {}, (ok, moved) => {
+      if (!ok || moved) return;
+      const to = Math.max(0, snap(xs(x)));
+      if (S.transport.playing) d("transport.locate", { at: to }, "automation editor");
+      else selectRange([t.id], to, to, "automation editor");
+    });
   };
   lane.onmousemove = (e) => { const hh = cv.hit(...at(e)); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
   box.onwheel = (e) => {

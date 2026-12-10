@@ -120,7 +120,7 @@ window.SC_CHANGES = [
     detail: "Solo, Mute and Auto are bigger and coloured. A click on Solo plays that track alone (again: no solo); Shift-click adds or removes it from the soloed ones. A group's header has the same three: Solo and Mute act on all its tracks, and it has its own automation lane.",
     reason: "Hearing one part is the common case. The old small grey buttons were easy to miss." },
   { area: "Automation", title: "A large automation editor",
-    detail: "Auto (or the Automation tab, or the header's right-click) shows one curve in the bottom panel, in place of the MIDI Editor: Volume, Pan or Mute, mode and bypass, a dB scale, and the track's clips faintly behind. It shares the timeline's left edge, scroll and zoom, and follows the selected track. A dot on Auto marks a track that has automation. No lanes under tracks any more.",
+    detail: "Auto (or the Automation tab, or the header's right-click) shows one curve in the bottom panel, in place of the MIDI Editor: Volume, Pan or Mute, mode and bypass, a dB scale, and the track's clips faintly behind. It shares the timeline's left edge, scroll and zoom, and follows the selected track. A click on empty space places the playhead; a drag there draws freehand. A dot on Auto marks a track that has automation. No lanes under tracks any more.",
     reason: "A tall curve is easier to draw than a 40 px lane, and the tracks no longer jump when a lane opens. It stays aligned because automation is placed against the arrangement." },
   { area: "Meters", title: "A meter in the MIDI Editor",
     detail: "Left of the keyboard: the level of the notes of the clip in the editor, during playback. Faked from note velocity.",
