@@ -251,7 +251,12 @@ function renderEdit() {
     }
     // Ctrl+wheel or a trackpad pinch: smooth zoom around the pointer.
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAround(e.clientX, Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002)), "wheel"); return; }
-    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * S.view.samplesPerPx); render(); }
+    // Wheel: sideways. Shift+wheel: up and down (some browsers report it as deltaX).
+    e.preventDefault();
+    const unit = e.deltaMode ? 20 : 1;
+    if (e.shiftKey) { tracks.scrollTop += (e.deltaY || e.deltaX) * unit; return; }
+    V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * unit * S.view.samplesPerPx);
+    render();
   };
   drawClips();
   drawAutoLanes();
@@ -570,7 +575,8 @@ function zoomAround(clientX, factor, src) {
 // what is in view. Drag the box to scroll, drag its edges to zoom, click outside to
 // jump there, wheel to zoom. m: get() -> {lo, hi, total} along the axis; start() ->
 // set(lo, hi, how) for one drag (how: "pan", "lo" or "hi"), with an optional
-// done(ok); wheel(k): zoom by k (> 1 = out); draw(g, w, h, total).
+// done(ok); wheel(k, u): zoom by k (> 1 = out), centred on the position u under the
+// pointer; draw(g, w, h, total).
 function minimap(vertical, m, title) {
   const cv = h("canvas"), box = h("div", { cls: "mmview" });
   const el = h("div", { cls: "minimap " + (vertical ? "v" : "h"), title }, cv, box);
@@ -600,7 +606,8 @@ function minimap(vertical, m, title) {
   };
   el.onwheel = (e) => {
     e.preventDefault(); e.stopPropagation();
-    m.wheel(Math.exp((e.deltaY || e.deltaX) * (e.deltaMode ? 0.05 : 0.002)));
+    const v = m.get();
+    if (v) m.wheel(Math.exp((e.deltaY || e.deltaX) * (e.deltaMode ? 0.05 : 0.002)), pos(e) / len() * v.total, v.total);
   };
   el.onmousedown = (e) => {
     let v = m.get();
@@ -654,6 +661,7 @@ function wheelHeights(delta, src, clientY) {
   const dir = heightWheel < 0 ? 1 : -1;
   heightWheel = 0;
   bumpTracks(dir, src, clientY);
+  return true;
 }
 // The edit window's minimaps: the arrangement (time) and the tracks (heights).
 let mmTime = null, mmTracks = null;
@@ -669,7 +677,11 @@ const timeMap = {
     V.scrollX = Math.max(0, how === "lo" ? hi - w * spp : lo);
     d("view.zoom_to", { samples_per_px: Math.round(spp) }, "minimap");
   },
-  wheel(k) { const r = laneEl().getBoundingClientRect(); zoomAround(r.left + r.width / 2, k, "minimap wheel"); },
+  wheel(k, u) {
+    const spp = Math.min(SPP_MAX, Math.max(SPP_MIN, S.view.samplesPerPx * k));
+    V.scrollX = Math.max(0, u - laneEl().clientWidth * spp / 2);
+    d("view.zoom_to", { samples_per_px: Math.round(spp) }, "minimap wheel");
+  },
   draw(g, w, ht, total) {
     const rows = visTracks().filter((t) => t.kind !== "Folder"), rh = ht / (rows.length || 1);
     rows.forEach((t, i) => {
@@ -700,7 +712,13 @@ const trackMap = {
     set.done = (ok) => { if (to) (ok ? setHeights(to, "minimap") : render()); };
     return set;
   },
-  wheel(k) { wheelHeights(Math.log(k) / 0.002, "minimap wheel"); },
+  wheel(k, u, total) {
+    if (!wheelHeights(Math.log(k) / 0.002, "minimap wheel")) return;
+    const sc = $("#tracks-scroll");
+    sc.scrollTop = u / total * sc.scrollHeight - sc.clientHeight / 2;
+    V.scrollY = sc.scrollTop;
+    mmTracks.paint();
+  },
   draw(g, w, ht, total) {
     for (const row of $("#tracks-scroll").children) {
       const t = S.session.tracks.find((x) => x.id === +row.dataset.track);
@@ -1185,7 +1203,11 @@ const rollTimeMap = {
     else { MX.zx = Math.min(2, Math.max(0.005, rollW() / (hi - lo))); MX.scroll = Math.max(0, how === "lo" ? hi - rollW() / MX.zx : lo); }
     drawRoll();
   },
-  wheel: (k) => midiClip() && zoomTime(MX.zx / k),
+  wheel(k, u) {
+    MX.zx = Math.min(2, Math.max(0.005, MX.zx / k));
+    MX.scroll = Math.max(0, u - rollW() / MX.zx / 2);
+    drawRoll();
+  },
   draw(g, w, ht, total) {
     const [t, c] = midiClip(), notes = MX.live || c.notes, ps = notes.map((n) => n[0]);
     const lo = Math.min(...ps), rh = ht / (Math.max(...ps) - lo + 1);
@@ -1201,7 +1223,11 @@ const rollPitchMap = {
     MX.top = Math.min(127, 127 - (how === "lo" ? hi - rollRows() / MX.zy : lo));
     drawRoll();
   },
-  wheel: (k) => midiClip() && zoomPitch(MX.zy / k),
+  wheel(k, u) {
+    MX.zy = Math.min(40, Math.max(4, MX.zy / k));
+    MX.top = Math.min(127, 127 - u + rollRows() / MX.zy / 2);
+    drawRoll();
+  },
   draw(g, w, ht) {
     const [t, c] = midiClip(), used = new Set((MX.live || c.notes).map((n) => n[0])), rh = ht / 128;
     for (let p = 0; p < 128; p++) {
@@ -1353,8 +1379,8 @@ function rollWheel(e) {
   const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, k = Math.exp((e.deltaY || e.deltaX) * (e.deltaMode ? 0.05 : 0.002));
   if ((e.ctrlKey || e.metaKey) && e.shiftKey) { const p0 = MX.top - (y - RUL) / MX.zy; MX.zy = Math.min(40, Math.max(4, MX.zy / k)); MX.top = p0 + (y - RUL) / MX.zy; }
   else if (e.ctrlKey || e.metaKey) { const t0 = xt(x); MX.zx = Math.min(2, Math.max(0.005, MX.zx / k)); MX.scroll = Math.max(0, t0 - (x - KB) / MX.zx); }
-  else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) MX.scroll = Math.max(0, MX.scroll + (e.deltaX || e.deltaY) / MX.zx);
-  else MX.top = Math.min(127, Math.max(10, MX.top - Math.sign(e.deltaY) * 2));
+  else if (e.shiftKey) MX.top = Math.min(127, Math.max(10, MX.top - Math.sign(e.deltaY || e.deltaX) * 2));
+  else MX.scroll = Math.max(0, MX.scroll + (e.deltaX || e.deltaY) * (e.deltaMode ? 20 : 1) / MX.zx);
   drawRoll();
 }
 // Note keys after a click in the editor.
