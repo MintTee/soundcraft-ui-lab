@@ -201,7 +201,11 @@ function drawCables() {
   svg.replaceChildren();
   for (const t of mixTracks()) {
     const to = parentOf(t) || (t.kind === "Master" ? null : master());
-    if (to) path(anchor(dropEl(t), "right"), anchor(dropEl(to), "left"), { class: "gwire", "data-src": t.id, "stroke-width": width(t.mixer.volume) });
+    if (to) {
+      const a = anchor(dropEl(t), "right"), b = anchor(dropEl(to), "left");
+      path(a, b, { class: "gwire", "data-src": t.id, "stroke-width": width(t.mixer.volume) });
+      path(a, b, { class: "gpulse" }); // shown while the cable before it carries sound
+    }
     for (const { slot, send, bus } of sendsOf(t)) {
       const p = path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"),
         { class: "gwire send", "data-src": t.id, "data-dst": bus.id, "data-send": slot, "stroke-width": width(send.db) });
@@ -210,6 +214,7 @@ function drawCables() {
       const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
       title.textContent = `${t.name} → ${bus.name} ${dbText(send.db)} dB · right-click: level, remove`;
       p.append(title);
+      path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"), { class: "gpulse" });
     }
   }
   // Sidechains (audio into a detector) and follower links (control).

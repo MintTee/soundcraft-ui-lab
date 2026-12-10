@@ -490,13 +490,12 @@ button { font: inherit; color: inherit; }
 .gworld > .gnode, .gworld > .gbox { position: absolute; }
 .gwires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 2; }
 .gwire { fill: none; stroke: #6d7d92; opacity: .85; stroke-linecap: round; }
-.gwire.send { stroke-dasharray: 7 6; opacity: 0; pointer-events: none; cursor: context-menu; }
+.gwire.send { stroke: #a884c4; opacity: 0; pointer-events: none; cursor: context-menu; }
 .gwire.send.hot { opacity: .95; pointer-events: stroke; }
-.gwire.flow { stroke-dasharray: 16 5; stroke-linecap: butt; animation: gflow .5s linear infinite; }
-.gwire.send.flow { stroke-dasharray: 7 6; animation-duration: 1s; }
-@keyframes gflow { to { stroke-dashoffset: -21; } }
-.gwire.send.flow { animation-name: gflow-send; }
-@keyframes gflow-send { to { stroke-dashoffset: -26; } }
+/* Sound is a solid cable: its movement is a light pulse running inside it, never a dash. */
+.gpulse { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 8 40; opacity: 0; pointer-events: none; }
+.gwire.flow:not(.send) + .gpulse, .gwire.send.flow.hot + .gpulse { opacity: .5; animation: gflow 1s linear infinite; }
+@keyframes gflow { to { stroke-dashoffset: -48; } }
 .graph { cursor: grab; }
 .graph.panning, .graph.panning * { cursor: grabbing; }
 .gwire.rubber { stroke: #8cc4ff; opacity: 1; }
