@@ -1219,8 +1219,10 @@ function scrub(e, src) {
   const lane = $(".ruler-lanes"), at = (ev) => Math.max(0, Math.round(xs(ev.clientX - lane.getBoundingClientRect().left)));
   const arrow = $("#ph-arrow");
   arrow?.classList.add("scrubbing");
-  S.transport.playhead = at(e); tick();
-  follow(e, (dx, dy, ev) => { S.transport.playhead = at(ev); tick(); }, () => {
+  const to = (ev) => { scrubMeters(); S.transport.playhead = at(ev); tick(); };
+  to(e);
+  follow(e, (dx, dy, ev) => to(ev), () => {
+    endScrubMeters();
     V.rulerDragged = true; setTimeout(() => { V.rulerDragged = false; }, 0);
     d("transport.locate", { at: S.transport.playhead }, "scrub (" + src + ")");
   });
@@ -1918,10 +1920,10 @@ function rollScrub(e, c, r) {
     const t = Math.max(0, xt(Math.max(KB, ev.clientX - r.left))), now = new Set();
     c.notes.forEach(([p, st, ln, vel], i) => { if (t >= st && t < st + ln) { now.add(i); if (!under.has(i)) blip(p, vel, 0, 0.18); } });
     under = now; AC?.resume();
-    S.transport.playhead = toSample(c, t); tick();
+    scrubMeters(midiClip()?.[0].id); S.transport.playhead = toSample(c, t); tick();
   };
   to(e);
-  follow(e, (dx, dy, ev) => to(ev), () => d("transport.locate", { at: S.transport.playhead }, "scrub (MIDI editor)"));
+  follow(e, (dx, dy, ev) => to(ev), () => { endScrubMeters(); d("transport.locate", { at: S.transport.playhead }, "scrub (MIDI editor)"); });
 }
 // Drag a note's velocity: the selected notes move together (the note alone if not selected).
 function velDrag(e, c, notes, hit, x, y) {
@@ -2131,6 +2133,15 @@ function render() {
 }
 // ---- Fake meters: from the demo waveforms and MIDI notes at the playhead, with some jitter. ----
 const HELD = new Map(); // last shown level per meter, so that it falls instead of dropping
+// A scrub is heard only while the pointer moves, so the meters jump then and fall when it rests.
+// `only` limits it to one track (the MIDI Editor scrubs only its own notes).
+let SCRUB = null;
+function scrubMeters(only) {
+  SCRUB ||= { only, timer: setInterval(drawMeters, 50) };
+  SCRUB.moved = performance.now();
+}
+function endScrubMeters() { clearInterval(SCRUB?.timer); SCRUB = null; }
+const sounding = () => S.transport.playing || (!!SCRUB && performance.now() - SCRUB.moved < 80);
 // The level of one MIDI clip's own notes at `at`.
 function noteLevel(c, at) {
   if (at < c.start || at >= c.start + c.length) return 0;
@@ -2141,7 +2152,7 @@ function noteLevel(c, at) {
 }
 function trackLevel(t, at) {
   const anySolo = S.session.tracks.some((x) => x.mixer.solo);
-  if (!S.transport.playing || !t.clips || t.mixer.mute || (anySolo && !t.mixer.solo)) return 0;
+  if (!sounding() || (SCRUB?.only ?? t.id) !== t.id || !t.clips || t.mixer.mute || (anySolo && !t.mixer.solo)) return 0;
   if (MX.solo !== null && !t.clips.some((c) => c.id === MX.solo)) return 0;
   const c = t.clips.find((x) => at >= x.start && at < x.start + x.length);
   if (!c) return 0;
@@ -2149,7 +2160,7 @@ function trackLevel(t, at) {
   return level * Math.min(1.3, 10 ** (t.mixer.volume / 40)) * (0.85 + 0.3 * Math.random());
 }
 function showLevel(key, el, level) {
-  const shown = S.transport.playing ? Math.max(level, (HELD.get(key) || 0) * 0.88) : 0;
+  const shown = S.transport.playing || SCRUB ? Math.max(level, (HELD.get(key) || 0) * 0.88) : 0;
   HELD.set(key, shown);
   el.style.height = Math.min(1, shown) * 100 + "%";
 }
@@ -2165,7 +2176,7 @@ function drawMeters() {
   $(".master .clip-light")?.classList.toggle("on", !!V.clipped);
   // The MIDI Editor's meter: the notes of the clip it shows, whatever the mixer says.
   const bar = $(".clip-meter i"), pc = bar && midiClip();
-  if (pc) showLevel("clip" + pc[1].id, bar, S.transport.playing ? noteLevel(pc[1], at) * (0.9 + 0.2 * Math.random()) : 0);
+  if (pc) showLevel("clip" + pc[1].id, bar, sounding() ? noteLevel(pc[1], at) * (0.9 + 0.2 * Math.random()) : 0);
 }
 const masterMeter = () => h("div", { cls: "master", title: "Master level (fake). The top light stays on after a clip: click to clear." },
   h("button", { cls: "clip-light" + (V.clipped ? " on" : ""), onclick: () => { V.clipped = false; render(); } }),
