@@ -367,3 +367,9 @@ button { font: inherit; color: inherit; }
 .bottom .docrow { display: flex; justify-content: space-between; min-width: 0; }
 .bottom .docrow .viewtools { background: none; gap: 14px; }
 .changes .ch-reason { color: var(--text-dim); opacity: .8; margin-top: 3px; border-left: 2px solid #3d7fd0; padding-left: 6px; }
+/* Selected tracks: a blue header with a frame, and a light wash along the lane. */
+.track.sel .track-head, .track.sel .folder-head { background: #2f4f7a; position: relative; }
+.track.sel .track-head::after { content: ""; position: absolute; inset: 0; border: 2px solid #8cc4ff; pointer-events: none; }
+.track.sel .lane::after { content: ""; position: absolute; inset: 0; background: #8cc4ff14; border-block: 1px solid #8cc4ff80; pointer-events: none; z-index: 5; }
+.track.sel .track-head .name { background: #8cc4ff; color: #10161d; }
+.track.sel .track-head .name::after { color: #10161d; }
