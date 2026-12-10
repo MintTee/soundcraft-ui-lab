@@ -305,15 +305,15 @@ const Core = (() => {
     },
 
     // MIDI editor toolbar (the app sends these through event.* commands)
-    "event.change_velocity": ({ delta }) => midiEdit("Change Velocity", (n) => { n[3] = clamp(n[3] + delta, 1, 127); }),
-    "event.quantize": () => midiEdit("Quantize", (n) => { n[1] = Math.round(n[1] / 240) * 240; }),
-    "event.change_duration": () => midiEdit("Legato", null, (notes) => {
+    "event.change_velocity": (p) => midiEdit("Change Velocity", (n) => { n[3] = clamp(n[3] + p.delta, 1, 127); }, null, p),
+    "event.quantize": (p) => midiEdit("Quantize", (n) => { n[1] = Math.round(n[1] / 240) * 240; }, null, p),
+    "event.change_duration": (p) => midiEdit("Legato", null, (notes) => {
       notes.sort((a, b) => a[1] - b[1]);
       notes.forEach((n) => {
         const next = notes.find((m) => m[1] > n[1]);
         if (next) n[2] = next[1] - n[1];
       });
-    }),
+    }, p),
     // {clip, notes, label?}: replace a clip's notes in one undo step. The clip grows to the
     // next bar when a note ends after it.
     "midi.notes_set": (p = {}) => {
@@ -361,26 +361,31 @@ const Core = (() => {
       ts.forEach((t) => { t.lanesOpen = on; });
       return { open: on };
     },
-    "midi.reverse": () => midiEdit("Reverse Notes", null, (notes, clip) => {
-      const ticks = clip.length / samplesPerBeat() * 960;
-      notes.forEach((n) => { n[1] = Math.max(0, Math.round(ticks - n[1] - n[2])); });
-    }),
-    "midi.invert": () => midiEdit("Invert Pitches", null, (notes) => {
+    "midi.reverse": (p) => midiEdit("Reverse Notes", null, (notes, clip, part) => {
+      // All notes mirror within the clip; a selection mirrors within its own span.
+      const from = part ? Math.min(...notes.map((n) => n[1])) : 0;
+      const to = part ? Math.max(...notes.map((n) => n[1] + n[2])) : clip.length / samplesPerBeat() * 960;
+      notes.forEach((n) => { n[1] = Math.max(0, Math.round(from + to - n[1] - n[2])); });
+    }, p),
+    "midi.invert": (p) => midiEdit("Invert Pitches", null, (notes) => {
       const lo = Math.min(...notes.map((n) => n[0])), hi = Math.max(...notes.map((n) => n[0]));
       notes.forEach((n) => { n[0] = hi - (n[0] - lo); });
-    }),
-    "midi.double_length": () => midiEdit("Double Length", (n) => { n[2] *= 2; }),
-    "midi.halve_length": () => midiEdit("Halve Length", (n) => { n[2] = Math.max(30, Math.round(n[2] / 2)); }),
+    }, p),
+    "midi.double_length": (p) => midiEdit("Double Length", (n) => { n[2] *= 2; }, null, p),
+    "midi.halve_length": (p) => midiEdit("Halve Length", (n) => { n[2] = Math.max(30, Math.round(n[2] / 2)); }, null, p),
   };
 
-  function midiEdit(label, each, all) {
+  // p (optional): {clip: the clip to edit, only: indices of its notes}. Without "only", all notes.
+  function midiEdit(label, each, all, p = {}) {
+    const named = p.clip && state.session.tracks.flatMap((x) => x.clips).find((c) => c.id === p.clip);
     const t = state.session.tracks.find((x) => state.edit.selectedTracks.has(x.id) && x.kind === "Instrument")
       || state.session.tracks.find((x) => x.kind === "Instrument");
-    const clip = t?.clips.find((c) => c.kind === "Midi");
+    const clip = named || t?.clips.find((c) => c.kind === "Midi");
     if (!clip) return { ok: false, note: "no MIDI clip" };
     snapshot(label);
-    if (each) clip.notes.forEach(each);
-    if (all) all(clip.notes, clip);
+    const notes = p.only ? p.only.map((i) => clip.notes[i]).filter(Boolean) : clip.notes;
+    if (each) notes.forEach(each);
+    if (all) all(notes, clip, !!p.only);
     return { clip: clip.id, notes: clip.notes.length };
   }
 

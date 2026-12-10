@@ -13,7 +13,14 @@ const h = (tag, attrs = {}, ...kids) => {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
   return e;
 };
-const d = (id, p = {}, src = "click") => Core.dispatch(id, p, src);
+// Note commands act on the MIDI Editor's clip: its selected notes, or all of them.
+const NOTE_COMMANDS = new Set(["midi.reverse", "midi.invert", "midi.double_length", "midi.halve_length", "event.quantize", "event.change_velocity", "event.change_duration"]);
+function noteScope() {
+  const pc = V.bottom === "midi" && midiClip();
+  if (!pc) return {};
+  return { clip: pc[1].id, ...(MX.clip === pc[1].id && MX.sel.size ? { only: [...MX.sel] } : {}) };
+}
+const d = (id, p = {}, src = "click") => Core.dispatch(id, NOTE_COMMANDS.has(id) ? { ...p, ...noteScope() } : p, src);
 const S = Core.state;
 const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
