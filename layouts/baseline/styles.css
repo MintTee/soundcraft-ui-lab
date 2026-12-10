@@ -158,6 +158,12 @@ button { font: inherit; color: inherit; }
 .lane { position: relative; overflow: hidden; background: var(--timeline); cursor: text; }
 .lane .meterstrip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: #1c4024; }
 .clip { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; overflow: hidden; cursor: pointer; border: 1px solid transparent; }
+/* Pointer per tool: I-beam selects time, hand grabs clips. */
+.lane[data-tool="Selector"] .clip { cursor: text; }
+.lane[data-tool="Grabber"] { cursor: default; }
+.lane[data-tool="Grabber"] .clip { cursor: grab; }
+.tracks-scroll.moving, .tracks-scroll.moving * { cursor: grabbing !important; }
+.tracks-scroll.moving .selrange { display: none; }
 .clip.bad { outline: 2px solid #e05050; }
 /* While clips move: let them cross track rows, above the headers. */
 .tracks-scroll.moving .lane { overflow: visible; }
@@ -168,8 +174,8 @@ button { font: inherit; color: inherit; }
 .gridline { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--grid-line); pointer-events: none; }
 .gridline.bar { background: var(--bar-line); }
 .playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--playhead); pointer-events: none; z-index: 5; }
-.selrange { position: absolute; top: 0; bottom: 0; background: #ffffff1c; pointer-events: none; }
-.insertion { position: absolute; top: 0; bottom: 0; width: 1px; background: #ddd; pointer-events: none; animation: blink 1s steps(1) infinite; }
+.selrange { position: absolute; top: 0; bottom: 0; background: #8cc4ff33; border-left: 1px solid #8cc4ffcc; border-right: 1px solid #8cc4ffcc; pointer-events: none; z-index: 4; }
+.insertion { z-index: 4; position: absolute; top: 0; bottom: 0; width: 1px; background: #ddd; pointer-events: none; animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .hscroll { background: var(--panel); position: relative; }
 .hscroll .thumb { position: absolute; top: 3px; height: 6px; background: #555; border-radius: 3px; }

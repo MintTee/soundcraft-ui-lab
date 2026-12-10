@@ -286,7 +286,7 @@ function trackRow(t, grid) {
         h("span", { cls: "dd", onclick: () => d("demo.stub", { title: "Elastic audio menu" }, "track header") }, "dyn"),
         h("span", { cls: "dd green", onclick: (ev) => choose(ev, AUTO, t.mixer.automation, (v) => d("mix.automation_mode", { tracks: [t.id], mode: v.toLowerCase() }, "track header"), (v) => v.toLowerCase()) }, t.mixer.automation.toLowerCase())) : null));
   const sel = S.edit.selection;
-  const lane = h("div", { cls: "lane", style: { height: ht + "px" } }, ...grid.map((g) => g.cloneNode()),
+  const lane = h("div", { cls: "lane", "data-tool": S.edit.tool, style: { height: ht + "px" } }, ...grid.map((g) => g.cloneNode()),
     h("div", { cls: "meterstrip" }));
   if (S.edit.selectedTracks.has(t.id) && sel.end > sel.start) lane.append(h("div", { cls: "selrange", style: { left: sx(sel.start) + "px", width: (sel.end - sel.start) / S.view.samplesPerPx + "px" } }));
   if (S.edit.selectedTracks.has(t.id) && sel.end === sel.start) lane.append(h("div", { cls: "insertion", style: { left: sx(sel.start) + "px" } }));
@@ -297,6 +297,11 @@ function trackRow(t, grid) {
     for (const c of t.clips) {
       const clip = h("div", { cls: "clip" + (S.edit.selectedClips.has(c.id) ? " sel" : ""), "data-clip": c.id, "data-track": t.id,
         style: { left: sx(c.start) + "px", width: c.length / S.view.samplesPerPx + "px", background: rgb(t.color.map((v) => v * 0.35)) },
+        // The pointer shows what a drag will do; in Smart, that depends on the half.
+        onmousemove: S.edit.tool === "Smart" ? (e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          e.currentTarget.style.cursor = e.clientY > r.top + r.height / 2 ? "grab" : "text";
+        } : null,
         onmousedown: (e) => {
           const r = e.currentTarget.getBoundingClientRect(), lower = e.clientY > r.top + r.height / 2;
           // Smart tool: the upper half selects time (lane handler), the lower half grabs the clip.
@@ -410,7 +415,11 @@ function grabDrag(e, ids, c) {
     if (!ok) shift = 0;
     if (!commit) { V.scrollX = view0[0]; V.scrollY = view0[1]; }
     if (!commit || !moved || (by === 0 && shift === 0)) return render();
-    d("edit.move_clips", { clips: ids, by, ...(shift ? { track: vis[row0 + shift].id } : {}) }, "grabber");
+    const r = d("edit.move_clips", { clips: ids, by, ...(shift ? { track: vis[row0 + shift].id } : {}) }, "grabber");
+    if (r.ok === false) return render();
+    // The selection follows the clips.
+    const spans = ids.map((id) => Core.findClip(id));
+    d("edit.select", { tracks: [...new Set(spans.map(([ct]) => ct.id))], clips: ids, start: Math.min(...spans.map(([, x]) => x.start)), end: Math.max(...spans.map(([, x]) => x.start + x.length)) }, "grabber");
   };
   const pan = editPan(x0, y0, (ev) => drag(ev), () => { scroller = $("#tracks-scroll"); els = find(); });
   const up = () => end(true);
