@@ -274,7 +274,7 @@ const Core = (() => {
     },
     // Demo only.
     "session.tempo_set": ({ bpm }) => { if (!(bpm >= 20 && bpm <= 400)) return { ok: false, note: "tempo: 20 to 400" }; snapshot("Tempo"); state.session.bpm = bpm; return { bpm }; },
-    "session.meter_set": ({ meter }) => { if (!(meter?.[0] >= 1 && meter[0] <= 32 && [1, 2, 4, 8, 16].includes(meter[1]))) return { ok: false, note: "meter such as 4/4 or 7/8" }; snapshot("Meter"); state.session.meter = meter; return { meter }; },
+    "session.meter_set": ({ meter }) => { if (!(meter?.[0] >= 1 && meter[0] <= 32 && meter[1] === 4)) return { ok: false, note: "the demo counts bars in x/4 only" }; snapshot("Meter"); state.session.meter = meter; return { meter }; },
     "options.countoff_bars": ({ bars }) => { state.transport.countoffBars = bars; state.transport.countoff = true; return { bars }; },
     "view.grid": ({ value }) => { state.edit.grid = value; return { value }; },
     "view.nudge": ({ value }) => { state.edit.nudge = value; return { value }; },
