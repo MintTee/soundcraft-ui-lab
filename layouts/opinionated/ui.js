@@ -590,10 +590,6 @@ function laneDown(e, t, lane) {
   const j = jointAt(e, t, lane);
   if (j) return jointDown(e, t, lane, j);
   const gainEl = e.target.closest(".clip");
-  if (gainEl && gainEl._curve) { // the clip gain line, within 4 px
-    const r = gainEl.getBoundingClientRect(), hx = e.clientX - r.left, hy = e.clientY - r.top, hh = hy > 14 && !e.target.closest(".trim") && gainEl._curve.hit(hx, hy);
-    if (hh) return gainEl._curve.down(e, hx, hy, hh);
-  }
   if (e.target.closest(".trim")) return trimDown(e, t, e.target.closest(".clip"), e.target.classList.contains("l"));
   const vis = visTracks(), row0 = vis.indexOf(t), at0 = laneAt(e, lane), x0 = e.clientX, y0 = e.clientY;
   const clipEl = e.target.closest(".clip"), clipId = clipEl ? +clipEl.dataset.clip : null;
@@ -1348,10 +1344,7 @@ function trackRow(t, grid) {
     lane.classList.toggle("joint-on", !!j);
     lane.querySelector(".joint")?.remove();
     if (j) lane.append(h("div", { cls: "joint", style: { left: sx(j[1].start) + "px" } }));
-    const ce = e.target.closest(".clip"), cr = ce && ce.getBoundingClientRect(), gh = ce && ce._curve && e.clientY - cr.top > 14 && ce._curve.hit(e.clientX - cr.left, e.clientY - cr.top);
-    document.querySelectorAll(".clip.curve-hot").forEach((x) => x !== ce && x.classList.remove("curve-hot"));
-    if (ce) ce.classList.toggle("curve-hot", !!gh);
-    lane.style.cursor = gh ? (gh.type === "line" ? "copy" : "grab") : j ? "col-resize" : e.target.closest(".cbar") ? "grab" : movableAt(t, laneAt(e, lane)) ? "grab" : "";
+    lane.style.cursor = j ? "col-resize" : e.target.closest(".cbar") ? "grab" : movableAt(t, laneAt(e, lane)) ? "grab" : "";
   };
   lane.onmouseleave = () => { if (!dragging) { lane.classList.remove("joint-on"); lane.querySelector(".joint")?.remove(); } };
   const f = folderOf(t);
@@ -1378,7 +1371,6 @@ function env(name, s) {
 function drawClips() {
   document.querySelectorAll(".clip").forEach((el) => {
     const t = S.session.tracks.find((x) => x.id === +el.dataset.track), c = t.clips.find((x) => x.id === +el.dataset.clip);
-    if (c.kind !== "Midi") addGainCurve(el, t, c);
     paintClip(el.querySelector("canvas"), t, c, Math.max(1, el.clientWidth), el.clientHeight);
   });
 }
@@ -1478,7 +1470,7 @@ function renderBottom() {
 // its middle. Gestures: click the line to add a point; drag a point; drag a segment up/down;
 // drag the middle handle to bend; double-click or Alt-click a point to delete it. In an
 // automation lane, a drag on empty space draws freehand. One commit per gesture.
-const CURVES = { mute: { lo: 0, hi: 1, unit: "", name: "Mute" }, tempo: { lo: 40, hi: 220 }, volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
+const CURVES = { mix: { lo: 0, hi: 100, unit: " %", name: "Mix" }, mute: { lo: 0, hi: 1, unit: "", name: "Mute" }, tempo: { lo: 40, hi: 220 }, volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
 const SVGNS = "http://www.w3.org/2000/svg";
 function curveAt(pts, t, def, span) {
   if (!pts.length) return def;
@@ -1561,41 +1553,119 @@ function makeCurve(o) {
   };
   return { hit, down, draw };
 }
-// Clip gain: a thin line on each audio clip; only within 4 px of it does the pointer edit it.
-function addGainCurve(el, t, c) {
-  el._curve = makeCurve({ host: el, kind: "gain", pts: c.gain || [], def: 0, top: 16, h: Math.max(8, el.clientHeight - 18), width: el.clientWidth,
-    toX: (tt) => tt / S.view.samplesPerPx, toT: (x) => Math.round(Math.min(c.length, Math.max(0, x * S.view.samplesPerPx))), t0: 0, t1: c.length,
-    commit: (pts, label) => d("clip.gain_set", { clip: c.id, points: pts, label }, "clip gain") });
-}
 // ---- Automation editor: one large curve in the bottom panel ----
 // Its time axis is the timeline's (same left edge, width, scroll and zoom). It follows the
 // track selection, and shows the track's clips faintly behind the curve.
-const LANE_PARAM = new Map(); // track id -> shown parameter
-const PARAMS = ["volume", "pan", "mute"];
+// The chain in the bar is the track's signal path, in order; the fader is the last block, always
+// there. The editor shows the curve of the block picked in it.
+const PICKED = new Map(); // track id -> picked block key ("volume" is the fader)
+const KIND = { gain: "volume", pan: "pan", mute: "mute", plugin: "mix" };
+const PLUGINS = ["EQ7", "Comp", "Satur", "Chorus", "Plate", "Max"];
+const blockKey = (b) => "b" + b.id;
+function picked(t) {
+  const b = Core.chainOf(t).find((x) => blockKey(x) === PICKED.get(t.id));
+  if (!b) return { key: "volume", kind: "volume", flat: t.mixer.volume };
+  return { key: blockKey(b), b, kind: KIND[b.type], flat: b.value ?? (b.type === "plugin" ? 100 : 0) };
+}
 const TICKS = { volume: [[12, "+12 dB"], [0, "0 dB"], [-12, "-12"], [-24, "-24"], [-36, "-36"], [-48, "-48"], [-60, "-60"]],
-  pan: [[100, "100 R"], [50, "50"], [0, "C"], [-50, "50"], [-100, "100 L"]], mute: [[1, "muted"], [0, "playing"]] };
+  pan: [[100, "100 R"], [50, "50"], [0, "C"], [-50, "50"], [-100, "100 L"]], mute: [[1, "muted"], [0, "playing"]], mix: [[100, "100 %"], [50, "50"], [0, "0"]] };
 const AE_PAD = 10; // px above and below the curve's range
 function autoTrack() {
   const sel = S.edit.selectedTracks, all = S.session.tracks;
   if (!sel.has(V.autoTrack) && sel.size) V.autoTrack = [...sel][0];
   return all.find((t) => t.id === V.autoTrack) || all[0];
 }
-const autoParam = (t) => LANE_PARAM.get(t.id) || "volume";
+const flatText = (kind, v) => (kind === "volume" ? `${v > 0 ? "+" : ""}${(+v).toFixed(1)} dB` : kind === "pan" ? (v ? `${Math.abs(Math.round(v))} ${v > 0 ? "R" : "L"}` : "C")
+  : kind === "mute" ? (v ? "muted" : "playing") : Math.round(v) + " %");
+function pickBlock(t, key) { PICKED.set(t.id, key); render(); }
+// Drag a chip sideways to reorder; the fader stays last.
+function chipDown(e, t, b) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const chip = e.currentTarget, others = [...chip.parentElement.querySelectorAll(".blk[data-block]")].filter((x) => x !== chip);
+  let to = null;
+  follow(e, (dx, dy, ev) => {
+    chip.style.transform = `translateX(${dx}px)`; chip.classList.add("dragging");
+    to = others.filter((x) => { const r = x.getBoundingClientRect(); return ev.clientX > r.left + r.width / 2; }).length;
+  }, (ok, moved) => {
+    chip.style.transform = ""; chip.classList.remove("dragging");
+    if (!ok) return;
+    if (!moved) return pickBlock(t, blockKey(b));
+    if (to !== null && to !== Core.chainOf(t).indexOf(b)) d("chain.move", { track: t.id, block: b.id, to }, "chain drag");
+  });
+}
+function chipMenu(e, t, b) {
+  e.preventDefault(); closeMenus(); openMenu = "dropdown";
+  const run = (label, id, p = {}) => ({ label, on: false, run: () => d(id, { track: t.id, block: b.id, ...p }, "chain menu") });
+  popup([{ label: "Rename…", on: false, run: () => valueBox("block name", b.name, (v) => d("chain.set", { track: t.id, block: b.id, name: v.trim() || b.name }, "chain menu")) },
+    run(b.bypass ? "Enable" : "Bypass", "chain.set", { bypass: !b.bypass }), run("Duplicate", "chain.duplicate"), run("Remove", "chain.remove")], e.clientX, e.clientY, 0);
+}
+function addBlockItems(t) {
+  const add = (label, type, plugin) => ({ label, on: false, run: () => { const r = d("chain.add", { track: t.id, type, plugin }, "chain +"); pickBlock(t, "b" + r.block); } });
+  return [add("Gain", "gain"), add("Pan", "pan"), add("Mute", "mute"), ...PLUGINS.map((p) => add("Plug-in: " + p, "plugin", p))];
+}
+// The picked block's value when it has no curve: drag up/down, double-click to type.
+function flatBox(t, at) {
+  const { kind, flat, b, key } = at, k = CURVES[kind];
+  if (t.auto?.[key]?.length) return h("span", { cls: "flat curved", title: "This block follows its curve" }, "curve");
+  const set = (v) => { const value = Math.min(k.hi, Math.max(k.lo, kind === "mute" ? Math.round(v) : Math.round(v * 10) / 10));
+    return b ? d("chain.set", { track: t.id, block: b.id, value }, "block value") : d("mix.volume", { tracks: [t.id], db: value }, "block value"); };
+  return h("span", { cls: "flat", title: "Value of this block. Drag up or down; double-click to type", ondblclick: () => valueBox((b?.name || "Fader") + " value", String(flat), (v) => (Number.isFinite(+v) ? set(+v) : { ok: false })),
+    onmousedown: (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const el = e.currentTarget;
+      let v = flat;
+      follow(e, (dx, dy) => { v = Math.min(k.hi, Math.max(k.lo, flat - dy * (k.hi - k.lo) / 200)); el.textContent = flatText(kind, kind === "mute" ? Math.round(v) : v); },
+        (ok, moved) => { if (ok && moved) set(v); else el.textContent = flatText(kind, flat); });
+    } }, flatText(kind, flat));
+}
 function autoBar() {
   const t = autoTrack();
   if (!t) return [];
-  const param = autoParam(t), off = t.mixer.automation === "Off";
+  const at = picked(t), off = t.mixer.automation === "Off";
+  const dot = (key) => ((t.auto?.[key] || []).length ? " has" : "");
+  const chips = Core.chainOf(t).map((b) => h("button", { cls: `tbtn param blk ${b.type}` + (at.key === blockKey(b) ? " on" : "") + (b.bypass ? " bypassed" : "") + dot(blockKey(b)), "data-block": b.id,
+    title: "Click: edit. Drag: reorder. Right-click: rename, bypass, duplicate, remove", onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name));
   return [h("span", { cls: "info" }, h("i", { cls: "swatch", style: { background: rgb(t.color) } }), t.name),
-    ...PARAMS.map((p) => h("button", { cls: "tbtn param" + (p === param ? " on" : "") + ((t.auto?.[p] || []).length ? " has" : ""), onclick: () => { LANE_PARAM.set(t.id, p); render(); } }, CURVES[p].name)),
-    h("button", { cls: "tbtn" + (writes(t) ? " armed" : ""), title: "Automation mode", onmousedown: (e) => e.stopPropagation(),
+    h("div", { cls: "chain" }, ...chips,
+      h("button", { cls: "tbtn add", title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
+        onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.left, r.bottom); } }, "+"),
+      h("span", { cls: "arrow" }, "→"),
+      h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume: always last", onclick: () => pickBlock(t, "volume") }, "Fader")),
+    flatBox(t, at),
+    h("button", { cls: "tbtn" + (writes(t) ? " armed" : ""), title: "Automation mode (writes to the fader)", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); choose(e, AUTO, t.mixer.automation, (v) => setAuto(t, v, "automation editor"), (v) => v.toLowerCase()); } }, (off ? "read" : t.mixer.automation.toLowerCase()) + " ▾"),
-    h("button", { cls: "tbtn bypass" + (off ? " on" : ""), title: "Bypass automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation editor") }, "⏻ Bypass")];
+    h("button", { cls: "tbtn bypass" + (off ? " on" : ""), title: "Ignore this track's automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation editor") }, "⏻")];
+}
+// Behind a gain curve: the other gain curves, faintly, and their sum where it means something,
+// that is between plug-ins (order matters across them).
+function drawGains(lane, t, at) {
+  const all = [...Core.chainOf(t), { id: 0, type: "gain", fader: true }];
+  const gain = (b) => (b.fader ? { pts: t.auto?.volume || [], def: t.mixer.volume } : { pts: t.auto?.[blockKey(b)] || [], def: b.value ?? 0 });
+  const mine = all.findIndex((b) => (b.fader ? "volume" : blockKey(b)) === at.key);
+  let lo = mine, hi = mine;
+  while (lo > 0 && all[lo - 1].type !== "plugin") lo--;
+  while (hi < all.length - 1 && all[hi + 1].type !== "plugin") hi++;
+  const run = all.slice(lo, hi + 1).filter((b) => b.type === "gain" && !b.bypass), k = CURVES.volume, H = lane.clientHeight - AE_PAD * 2;
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "curve gains");
+  const path = (cls, f) => {
+    let dd = "";
+    for (let x = 0; x <= lane.clientWidth + 3; x += 3) dd += `${dd ? "L" : "M"}${x},${(AE_PAD + (k.hi - Math.min(k.hi, Math.max(k.lo, f(Math.max(0, xs(x)))))) / (k.hi - k.lo) * H).toFixed(1)}`;
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("class", cls); p.setAttribute("d", dd); svg.append(p);
+  };
+  const val = (b, s) => { const g = gain(b); return curveAt(g.pts, s, g.def, k.hi - k.lo); };
+  all.forEach((b, i) => { if (i !== mine && b.type === "gain" && !b.bypass && gain(b).pts.length) path("other", (s) => val(b, s)); });
+  if (run.length > 1 && run.some((b) => gain(b).pts.length || gain(b).def)) path("sum", (s) => run.reduce((n, b) => n + val(b, s), 0));
+  lane.append(svg);
 }
 const autoY = (k, v) => `calc(${AE_PAD}px + (100% - ${AE_PAD * 2}px) * ${(k.hi - v) / (k.hi - k.lo)})`;
 function autoBox() {
   const t = autoTrack();
   if (!t) return h("div", {});
-  const param = autoParam(t), k = CURVES[param];
+  const param = picked(t).kind, k = CURVES[param];
   return h("div", { cls: "autoed" + (t.mixer.automation === "Off" ? " bypassed" : "") },
     h("div", { cls: "ae-scale" }, ...TICKS[param].map(([v, label]) => h("span", { style: { top: autoY(k, v) } }, label))),
     h("div", { cls: "lane auto-lane" }, ...TICKS[param].map(([v]) => h("div", { cls: "ae-line" + (v === 0 ? " zero" : ""), style: { top: autoY(k, v) } }))));
@@ -1606,7 +1676,7 @@ function drawAutoEditor() {
   if (!box || !ruler || !t) return;
   const r = ruler.getBoundingClientRect();
   box.style.gridTemplateColumns = `${r.left - box.getBoundingClientRect().left}px ${r.width}px 1fr`;
-  const lane = box.querySelector(".auto-lane"), param = autoParam(t), sel = S.edit.selection, spp = S.view.samplesPerPx;
+  const lane = box.querySelector(".auto-lane"), at0 = picked(t), param = at0.kind, sel = S.edit.selection, spp = S.view.samplesPerPx;
   lane.append(...[...document.querySelectorAll("#tracks-scroll .gridline")].slice(0, 400).filter((g, i, all) => all.findIndex((x) => x.style.left === g.style.left) === i).map((g) => g.cloneNode()));
   if (sel.end > sel.start) lane.append(h("div", { cls: "selrange", style: { left: sx(sel.start) + "px", width: (sel.end - sel.start) / spp + "px" } }));
   for (const c of t.clips || []) {
@@ -1616,9 +1686,9 @@ function drawAutoEditor() {
   }
   if (!S.transport.playing && sel.end <= sel.start) lane.append(h("div", { cls: "ae-cursor", style: { left: sx(sel.start) + "px" } }));
   lane.append(h("div", { cls: "playhead", style: { left: sx(S.transport.playhead) + "px", display: S.transport.playing ? "" : "none" } }));
-  const def = param === "volume" ? t.mixer.volume : param === "pan" ? Math.round((t.mixer.pan[0] || 0) * 100) : +!!t.mixer.mute;
-  const cv = makeCurve({ host: lane, kind: param, pts: (t.auto && t.auto[param]) || [], def, top: AE_PAD, h: lane.clientHeight - AE_PAD * 2, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
-    t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param, points: param === "mute" ? p.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : p, label }, "automation editor") });
+  if (param === "volume") drawGains(lane, t, at0);
+  const cv = makeCurve({ host: lane, kind: param, pts: t.auto?.[at0.key] || [], def: at0.flat, top: AE_PAD, h: lane.clientHeight - AE_PAD * 2, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
+    t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param: at0.key, points: param === "mute" ? p.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : p, label }, "automation editor") });
   const at = (e) => { const b = lane.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
   lane.onmousedown = (e) => {
     if (e.button !== 0) return;

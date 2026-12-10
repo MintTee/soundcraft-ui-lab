@@ -457,3 +457,14 @@ button { font: inherit; color: inherit; }
 .bottom .mtools .tbtn.param.on { background: #3d7fd0; border-color: #8cc4ff; color: #fff; }
 .bottom .mtools .tbtn.bypass.on { background: #c9a227; color: #000; }
 .tbtn.param.has::after, .hb.auto.has::after { content: "•"; margin-left: 2px; color: #ffd27f; }
+.bottom .mtools .chain { display: flex; align-items: center; gap: 3px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.bottom .mtools .chain .blk { flex: none; cursor: grab; }
+.bottom .mtools .chain .blk.plugin { border-radius: 10px; }
+.bottom .mtools .chain .blk.bypassed { text-decoration: line-through; opacity: .5; }
+.bottom .mtools .chain .blk.dragging { opacity: .8; z-index: 2; position: relative; }
+.bottom .mtools .chain .arrow { color: var(--text-dim); }
+.bottom .mtools .flat { min-width: 62px; text-align: center; font-family: var(--mono); cursor: ns-resize; border: 1px solid #3d3d3d; border-radius: 3px; padding: 2px 4px; }
+.bottom .mtools .flat.curved { cursor: default; color: var(--text-dim); }
+.autoed .curve.gains path.other { stroke: #7fd0ff; opacity: .35; }
+.autoed .curve.gains path.sum { stroke: #ffd27f; stroke-dasharray: 5 4; opacity: .8; }
+.bottom .mtools .chain ~ * { flex: none; } .bottom .mtools .info:has(+ .chain) { flex: none; margin-right: 10px; }

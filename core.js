@@ -624,6 +624,23 @@ const Core = (() => {
       c.gain = p.points.map((x) => ({ t: Math.round(x.t), v: +x.v.toFixed(2), c: +(x.c || 0).toFixed(3) })).sort((a, b) => a.t - b.t);
       return { clip: c.id, points: c.gain.length };
     },
+    // Demo only: each track has a chain of blocks, in signal order, ahead of its fader. A
+    // block's curve is t.auto["b<id>"]; the fader's stays t.auto.volume.
+    "chain.add": (p) => withChain(p, "Add Block", (t, chain) => {
+      const id = Math.max(0, ...chain.map((b) => b.id)) + 1, base = p.plugin || p.type[0].toUpperCase() + p.type.slice(1);
+      const n = chain.filter((b) => b.type === p.type && (p.type !== "plugin" || b.plugin === p.plugin)).length;
+      chain.push({ id, type: p.type, plugin: p.plugin, name: n ? `${base} ${n + 1}` : base });
+      return id;
+    }),
+    "chain.remove": (p) => withChain(p, "Remove Block", (t, chain, i) => { chain.splice(i, 1); if (t.auto) delete t.auto["b" + p.block]; }),
+    "chain.move": (p) => withChain(p, "Move Block", (t, chain, i) => { const [b] = chain.splice(i, 1); chain.splice(p.to, 0, b); }),
+    "chain.set": (p) => withChain(p, "Change Block", (t, chain, i) => { for (const k of ["name", "bypass", "value"]) if (p[k] !== undefined) chain[i][k] = p[k]; }),
+    "chain.duplicate": (p) => withChain(p, "Duplicate Block", (t, chain, i) => {
+      const id = Math.max(...chain.map((b) => b.id)) + 1;
+      chain.splice(i + 1, 0, { ...chain[i], id, name: chain[i].name + " copy" });
+      if (t.auto?.["b" + p.block]) t.auto["b" + id] = structuredClone(t.auto["b" + p.block]);
+      return id;
+    }),
     "automation.lane_set": (p = {}) => {
       const [t] = trackRefs({ tracks: [p.track] });
       if (!t) return { ok: false, note: "no track" };
@@ -691,6 +708,23 @@ const Core = (() => {
     ts.forEach((t) => { t.mixer[key] = v; });
     return { tracks: ts.map((t) => t.name), value: v };
   }
+  // A track's chain starts as its inserts.
+  function chainOf(t) {
+    t.chain ||= (t.mixer.inserts || []).filter(Boolean).map((p, i) => ({ id: i + 1, type: "plugin", plugin: p, name: p }));
+    return t.chain;
+  }
+  function withChain(p, label, edit) {
+    const [t] = trackRefs({ tracks: [p.track] });
+    if (!t) return { ok: false, note: "no track" };
+    const i = chainOf(t).findIndex((b) => b.id === p.block);
+    if (p.block !== undefined && i < 0) return { ok: false, note: "no such block" };
+    snapshot(label);
+    const block = edit(t, t.chain, i) ?? p.block;
+    // The mix view's inserts follow the plug-in blocks.
+    const plugs = t.chain.filter((b) => b.type === "plugin").map((b) => b.plugin);
+    t.mixer.inserts = Array.from({ length: Math.max(plugs.length, t.mixer.inserts.length) }, (_, k) => plugs[k] ?? null);
+    return { track: t.id, block };
+  }
   function zoom(spp) { state.view.samplesPerPx = clamp(spp, 20, 40000); return { samples_per_px: Math.round(state.view.samplesPerPx) }; }
   function locate(at) { state.transport.playhead = Math.max(0, Math.round(at)); return { at: state.transport.playhead }; }
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -752,6 +786,6 @@ const Core = (() => {
     onLog: (f) => logListeners.add(f),
     registerUi: (handlers) => Object.assign(UIH, handlers),
     has: (id) => !!(H[id] || UIH[id]),
-    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources, roomFor,
+    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources, roomFor, chainOf,
   };
 })();
