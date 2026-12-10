@@ -63,6 +63,8 @@ const Core = (() => {
   }));
   const findClip = (id) => state.session.tracks.flatMap((t) => t.clips.map((c) => [t, c])).find(([, c]) => c.id === id);
 
+  // Clip markers are relative to the clip start: when the start moves, they stay on their audio.
+  function shiftMarkers(c, by) { if (c.markers) c.markers = c.markers.map((m) => ({ ...m, t: m.t - by })); }
   function snapshot(label) {
     state.undo.push({ label, before: structuredClone(state.session) });
     if (state.undo.length > 64) state.undo.shift();
@@ -87,6 +89,7 @@ const Core = (() => {
   }
   // Trim off what lies before the session start; false when nothing of the clip is left.
   function cutAtZero(c) {
+    if (c.start < 0) shiftMarkers(c, -c.start);
     const cut = -c.start;
     if (cut <= 0) return true;
     if (cut >= c.length) return false;
@@ -104,6 +107,7 @@ const Core = (() => {
     if (!c) return;
     const r = structuredClone(c), cut = at - c.start;
     r.id = Math.max(0, ...state.session.tracks.flatMap((x) => x.clips.map((k) => k.id))) + 1;
+    shiftMarkers(r, cut);
     r.start = at; r.length = c.length - cut; c.length = cut;
     if (r.offset !== undefined) r.offset += cut;
     if (r.notes) {
@@ -158,6 +162,7 @@ const Core = (() => {
             const r = structuredClone(c);
             r.id = ca < a ? nextId++ : c.id;
             if (r.offset !== undefined) r.offset += b - ca;
+            shiftMarkers(r, b - ca);
             r.start = b; r.length = cb - b;
             out.push(r);
           }
@@ -216,6 +221,7 @@ const Core = (() => {
       if (a < 0 || b <= a) return { ok: false, note: "bad edges" };
       snapshot("Trim Clip");
       if (c.offset !== undefined) c.offset += a - c.start;
+      shiftMarkers(c, a - c.start);
       c.start = a; c.length = b - a;
       return { clip: c.id, start: a, end: b };
     },
@@ -228,6 +234,7 @@ const Core = (() => {
       snapshot("Trim Clips");
       const end = r.start + r.length;
       if (r.offset !== undefined) r.offset += at - r.start;
+      shiftMarkers(r, at - r.start);
       l.length = at - l.start; r.start = at; r.length = end - at;
       return { left: l.id, right: r.id, at };
     },
@@ -468,11 +475,63 @@ const Core = (() => {
       state.edit.selection = { start: m.start, end: m.start };
       return locate(m.start);
     },
-    "markers.add": ({ name } = {}) => {
+    "markers.edit": ({ id, name, start }) => {
+      const m = state.session.markers.find((x) => x.id === id);
+      if (!m) return { ok: false, note: "no such marker" };
+      snapshot("Edit Memory Location");
+      const t = state.session.markers.find((x) => x.id === id);
+      if (name) t.name = name;
+      if (start !== undefined) t.start = Math.max(0, Math.round(start));
+      state.session.markers.sort((a, b) => a.start - b.start);
+      return { id, name: t.name, start: t.start };
+    },
+    "markers.delete": ({ id }) => {
+      if (!state.session.markers.some((x) => x.id === id)) return { ok: false, note: "no such marker" };
+      snapshot("Delete Memory Location");
+      state.session.markers = state.session.markers.filter((x) => x.id !== id);
+      return { id };
+    },
+    // Demo only: markers inside a clip ({at}: samples from the clip start; name null deletes).
+    "clip.marker_add": ({ clip, at, name }) => {
+      const [, c] = findClip(clip) || [];
+      if (!c || !(at >= 0 && at < c.length)) return { ok: false, note: "not inside a clip" };
+      if (c.markers?.some((m) => m.t === Math.round(at))) return { ok: false, note: "there is already a marker here" };
+      snapshot("New Clip Marker");
+      const all = state.session.tracks.flatMap((t) => t.clips.flatMap((k) => k.markers || []));
+      const m = { id: Math.max(0, ...all.map((x) => x.id)) + 1, t: Math.round(at), name: name || `Mark ${(c.markers?.length || 0) + 1}` };
+      c.markers = [...(c.markers || []), m];
+      return { clip: c.id, marker: m.id, at: m.t };
+    },
+    "clip.marker_set": ({ clip, marker, name }) => {
+      const [, c] = findClip(clip) || [];
+      if (!c?.markers?.some((m) => m.id === marker)) return { ok: false, note: "no such clip marker" };
+      snapshot(name === null ? "Delete Clip Marker" : "Rename Clip Marker");
+      c.markers = name === null ? c.markers.filter((m) => m.id !== marker) : c.markers.map((m) => (m.id === marker ? { ...m, name } : m));
+      return { clip, marker };
+    },
+    // Demo only: the tempo curve. Its first point drives the demo's bar math; later ones are drawn only.
+    "session.tempo_curve_set": ({ points }) => {
+      if (!points?.length) return { ok: false, note: "the song keeps one tempo point" };
+      snapshot("Tempo Curve");
+      state.session.tempo = points.map((x) => ({ t: Math.round(x.t), v: +x.v.toFixed(1), c: +(x.c || 0).toFixed(3) }));
+      state.session.bpm = state.session.tempo[0].v;
+      return { points: points.length };
+    },
+    // Demo only: time signature, key and chord flags on bar lines. {id?, kind, bar, text}; text null deletes.
+    "session.flag_set": ({ id, kind, bar, text }) => {
+      if (kind === "meter" && text !== null && !/^\d+\/(1|2|4|8|16)$/.test(text)) return { ok: false, note: "such as 4/4 or 7/8" };
+      if (text !== null && !text.trim()) return { ok: false, note: "empty" };
+      snapshot("Song Flag");
+      const list = (state.session.flags || []).filter((f) => f.id !== id && !(f.kind === kind && f.bar === bar));
+      if (text !== null) list.push({ id: id ?? Date.now(), kind, bar, text: text.trim() });
+      state.session.flags = list;
+      return { kind, bar, text };
+    },
+    "markers.add": ({ name, at: where } = {}) => {
       snapshot("New Memory Location");
-      const at = state.edit.selection.start;
+      const at = where ?? state.edit.selection.start;
       const n = state.session.markers.length + 1;
-      state.session.markers.push({ id: 1000 + n, name: name || `Marker ${n}`, start: at });
+      state.session.markers.push({ id: Math.max(1000, ...state.session.markers.map((x) => x.id)) + 1, name: name || `Marker ${n}`, start: at });
       state.session.markers.sort((a, b) => a.start - b.start);
       return { number: n, at };
     },

@@ -28,7 +28,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { gridMode: "auto", window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
+const V = { gridMode: "auto", unit: "min:sec", song: false, tcRuler: false, window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };
@@ -59,6 +59,9 @@ Core.registerUi({
   "demo.changes.toggle": () => { V.changes = !V.changes; return { open: V.changes }; },
   "demo.plugin_window": ({ track, slot, plugin }) => (plugin ? float("plugin", `${track} · ${plugin}`) : stub(`Insert ${"ABCDE"[slot]} on ${track}: plug-in menu`, "demo.plugin_window")),
   "demo.stub": ({ title }) => stub(title, "demo.stub"),
+  "demo.time_unit": () => { V.unit = UNITS[(UNITS.indexOf(V.unit) + 1) % UNITS.length]; return { unit: V.unit }; },
+  "demo.song_lane": () => { V.song = !V.song; return { song_lane: V.song }; },
+  "demo.timecode_ruler": () => { V.tcRuler = !V.tcRuler; return { timecode_ruler: V.tcRuler }; },
   "demo.grid_mode": ({ mode }) => { V.gridMode = mode; return { grid: mode }; },
 });
 function tab(t) { V.bottom = V.bottom === t ? null : t; return { bottom: V.bottom }; }
@@ -163,22 +166,35 @@ const ICON = {
 };
 const icon = (n) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 16 16"); s.innerHTML = ICON[n]; return s; };
 const tbtn = (content, id, p, on, cls = "", title) => h("button", { cls: `tbtn ${cls}${on ? " on" : ""}`, title: title || id, onclick: () => d(id, p, "toolbar") }, content);
+// The second clock: one unit at a time, switched by a click. Timecode at 30 fps, Feet+Frames at 24 fps.
+const UNITS = ["min:sec", "samples", "timecode", "feet+frames"];
+const two = (n) => String(Math.floor(n)).padStart(2, "0");
+const timecode = (s) => { const sec = s / Core.SR; return `${two(sec / 3600)}:${two(sec / 60 % 60)}:${two(sec % 60)}:${two(sec % 1 * 30)}`; };
+function timeText(s) {
+  if (V.unit === "samples") return String(Math.round(s));
+  if (V.unit === "timecode") return timecode(s);
+  if (V.unit === "feet+frames") { const f = Math.floor(s / Core.SR * 24); return `${Math.floor(f / 16)}+${two(f % 16)}`; }
+  return Core.minSecs(s);
+}
+const tempoPoints = () => S.session.tempo || [{ t: 0, v: S.session.bpm, c: 0 }];
+const meterFlags = () => [...(S.session.flags || []).some((f) => f.kind === "meter" && f.bar === 0) ? [] : [{ id: 0, kind: "meter", bar: 0, text: S.session.meter.join("/") }], ...(S.session.flags || [])];
 function counterParts() {
   const at = S.transport.playing ? S.transport.playhead : S.edit.selection.start;
   const bb = Core.barsBeats(at);
   const fmt = (s) => { const b = Core.barsBeats(s); return `${b.bar}| ${b.beat}| ${String(b.ticks).padStart(3, "0")}`; };
   const len = S.edit.selection.end - S.edit.selection.start;
   const lb = len / Core.samplesPerBeat();
-  return { time: Core.minSecs(at), main: `${bb.bar}| ${bb.beat}| ${String(bb.ticks).padStart(3, "0")}`, sub: Math.round(at), start: fmt(S.edit.selection.start), end: fmt(S.edit.selection.end),
+  return { time: timeText(at), main: `${bb.bar}| ${bb.beat}| ${String(bb.ticks).padStart(3, "0")}`, sub: Math.round(at), start: fmt(S.edit.selection.start), end: fmt(S.edit.selection.end),
     len: `${Math.floor(lb / 4)}| ${Math.floor(lb % 4)}| ${String(Math.floor((lb % 1) * 960)).padStart(3, "0")}` };
 }
 function renderToolbar() {
   const e = S.edit, t = S.transport, c = counterParts(), ranged = e.selection.end > e.selection.start;
   const countMenu = (ev) => { ev.preventDefault(); choose(ev, [1, 2, 4, 0], t.countoff ? t.countoffBars : 0, (n) => (n ? d("options.countoff_bars", { bars: n }, "toolbar") : d("options.countoff", { value: false }, "toolbar")), (n) => (n ? `Count-in: ${n} bar${n > 1 ? "s" : ""}` : "No count-in")); };
-  const typed = (title, value, apply) => h("span", { cls: "edit-value", title: "Double-click to change " + title, ondblclick: () => valueBox(title, value, apply) }, value);
+  const song = (value) => h("span", { cls: "edit-value", title: "Click: show or hide the Song lane", onclick: () => d("demo.song_lane", {}, "toolbar") }, value);
+  const meter = meterFlags().filter((f) => f.kind === "meter" && f.bar <= Core.barsBeats(S.edit.selection.start).bar - 1).sort((a, b) => a.bar - b.bar).pop();
   $("#toolbar").replaceChildren(
     h("div", { cls: "lcd", title: "Double-click to type a position (Enter)", ondblclick: () => positionBox() },
-      h("div", {}, h("div", { cls: "big", id: "lcd-main" }, c.main), h("div", { cls: "time", id: "lcd-time" }, c.time)),
+      h("div", {}, h("div", { cls: "big", id: "lcd-main" }, c.main), h("div", { cls: "time", id: "lcd-time", title: V.unit + ". Click: next unit", onclick: (ev) => { ev.stopPropagation(); d("demo.time_unit", {}, "counter"); }, ondblclick: (ev) => ev.stopPropagation() }, c.time)),
       ranged ? h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)) : null),
     h("div", { cls: "tgroup transport" }, tbtn(icon("rtz"), "transport.rtz", {}, false, "", "Return to start (Home)"),
       tbtn(icon(t.playing ? "stop" : "play"), "transport.toggle_edit", {}, t.playing, "play", "Play the selection / stop (Space)"),
@@ -187,8 +203,8 @@ function renderToolbar() {
       h("button", { cls: "tbtn metro" + (t.countoff ? " on" : ""), title: "Count-in before recording. Right-click: bars", onclick: () => d("options.countoff", {}, "toolbar"), oncontextmenu: countMenu }, icon("metro"), t.countoff ? ` ${t.countoffBars}` : ""),
       h("button", { cls: "tbtn caret", title: "Count-in bars", onclick: countMenu }, "▾")),
     h("div", { cls: "meterbox" },
-      h("span", { cls: "lbl" }, "Tempo"), typed("tempo", String(+S.session.bpm.toFixed(4)), (v) => d("session.tempo_set", { bpm: +v.replace(",", ".") }, "toolbar")),
-      h("span", { cls: "lbl" }, "Meter"), typed("meter", S.session.meter.join("/"), (v) => d("session.meter_set", { meter: v.split("/").map(Number) }, "toolbar"))));
+      h("span", { cls: "lbl" }, "Tempo"), song(String(+curveAt(tempoPoints(), S.edit.selection.start, S.session.bpm, 180).toFixed(1))),
+      h("span", { cls: "lbl" }, "Meter"), song(meter?.text || S.session.meter.join("/"))));
 }
 // A one-field box for the tempo and the meter.
 function valueBox(title, value, apply) {
@@ -243,7 +259,7 @@ function renderEdit() {
     if (b % barStep === 0) bars.push(h("div", { cls: "tick", style: { left: x + "px" } }, String(b + 1)));
     grid.push(h("div", { cls: "gridline" + (b % barStep === 0 ? " bar" : ""), style: { left: x + "px" } }));
   }
-  for (let s = 0; s * Core.SR < xs(width); s += secStep) secs.push(h("div", { cls: "tick", style: { left: sx(s * Core.SR) + "px" } }, Core.minSecs(s * Core.SR).replace(/\.000$/, "").replace(/^0:/, s >= 60 ? "1:" : "0:")));
+  for (let s = 0; s * Core.SR < xs(width); s += secStep) secs.push(h("div", { cls: "tick", style: { left: sx(s * Core.SR) + "px" } }, timecode(s * Core.SR)));
   const beat = Core.samplesPerBeat(), step = gridBeats(beat / S.view.samplesPerPx), barBeats = S.session.meter[0];
   const labels = beat / S.view.samplesPerPx >= 40;
   for (let i = Math.floor(xs(0) / beat / step); i * step * beat < xs(width); i++) {
@@ -254,7 +270,7 @@ function renderEdit() {
     grid.push(h("div", { cls: "gridline minor", style: { left: x + "px" } }));
   }
   const sel = S.edit.selection;
-  const rulerClick = (e) => { const x = e.offsetX; d("edit.select", { start: Math.round(xs(x)), end: Math.round(xs(x)) }, "ruler"); };
+  const rulerClick = (e) => { const x = e.clientX - e.currentTarget.getBoundingClientRect().left; d("edit.select", { start: Math.round(xs(x)), end: Math.round(xs(x)) }, "ruler"); };
   const lanes = h("div", { cls: "ruler-lanes", title: "Click: move the cursor. Drag up/down: zoom. Drag sideways: scroll. Double-click: fit the session. Right-click: grid",
     // A click redraws the rulers, so a double-click is read from the click count, not dblclick.
     onclick: (e) => {
@@ -263,23 +279,32 @@ function renderEdit() {
       else rulerClick(e);
     }, onmousedown: rulerDown, oncontextmenu: (e) => {
       e.preventDefault(); closeMenus(); openMenu = "dropdown";
-      popup(GRID_MODES.map((m) => ({ label: "Grid: " + (GRID_NAMES[m] || m), on: V.gridMode === m, run: () => d("demo.grid_mode", { mode: m }, "ruler menu") })), e.clientX, e.clientY, 0);
+      popup([...GRID_MODES.map((m) => ({ label: "Grid: " + (GRID_NAMES[m] || m), on: V.gridMode === m, run: () => d("demo.grid_mode", { mode: m }, "ruler menu") })),
+        { label: "Timecode ruler", on: V.tcRuler, run: () => d("demo.timecode_ruler", {}, "ruler menu") },
+        { label: "Song lane", on: V.song, run: () => d("demo.song_lane", {}, "ruler menu") }], e.clientX, e.clientY, 0);
     } },
-    h("div", { cls: "ruler-lane" }, ...bars), h("div", { cls: "ruler-lane" }, ...secs),
-    h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--tempo-bar)", left: sx(0) + "px" } }, String(S.session.bpm))),
-    h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--meter-bar)", left: sx(0) + "px" } }, S.session.meter.join("/"))),
-    h("div", { cls: "ruler-lane marker-lane", title: "Click between two markers: select that span (Shift: extend)", onclick: markerSpan }, ...S.session.markers.map((m, i) => h("span", { cls: "marker", style: { left: sx(m.start) + "px" }, title: "Recall memory location",
-      onclick: (e) => { e.stopPropagation(); d("markers.recall", { number: i + 1 }, "marker ruler"); } }, m.name))),
+    h("div", { cls: "ruler-lane bars-lane" }, ...bars, ...S.session.markers.map(markerFlag)),
+    V.tcRuler ? h("div", { cls: "ruler-lane" }, ...secs) : null,
+    V.song ? songLane() : null,
     S.transport.run?.loop ? h("div", { cls: "loop-brace", style: { left: sx(S.transport.run.loop.start) + "px", width: sx(S.transport.run.loop.end) - sx(S.transport.run.loop.start) + "px" } }) : null,
     h("div", { cls: "ph-arrow", id: "ph-arrow", style: { left: sx(S.transport.playhead) + "px" } }));
   const rulers = h("div", { cls: "rulers" },
-    h("div", { cls: "ruler-labels" }, h("div", { cls: "views" }, h("span", { onclick: () => d("demo.stub", { title: "Ruler views menu" }, "rulers") }, "Views ▾"), h("span", {}, "Bars|Beats")),
-      h("div", {}, "Min:Secs"), h("div", {}, "Tempo"), h("div", {}, "Meter"), h("div", {}, "Markers")), lanes);
+    h("div", { cls: "ruler-labels" }, h("div", { cls: "bars-label" }, "Bars|Beats"), V.tcRuler ? h("div", {}, "Timecode") : null, V.song ? h("div", { cls: "song-label" }, "Song") : null), lanes);
   const tracks = h("div", { cls: "tracks-scroll", id: "tracks-scroll" }, ...trackRows(grid));
   mmTime = minimap(false, timeMap, "Arrangement: drag the box to scroll, its edges to zoom, wheel to zoom");
   mmTracks = minimap(true, trackMap, "Tracks: drag the box to scroll, its edges to resize all tracks, wheel to resize");
   el.classList.add("has-master");
-  el.replaceChildren(masterMeter(), rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), mmTime), mmTracks);
+  const strip = h("div", { cls: "sections" });
+  el.replaceChildren(masterMeter(), rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), h("div", { cls: "mmcol" }, strip, mmTime)), mmTracks);
+  const total = timeMap.get().total, ms = S.session.markers;
+  strip.append(...ms.map((m, i) => h("div", { cls: "section s" + (i % 4), title: m.name + ". Click: go there. Double-click: select the section",
+    style: { left: m.start / total * 100 + "%", width: ((ms[i + 1]?.start ?? Core.sessionEnd()) - m.start) / total * 100 + "%" },
+    onmousedown: (e) => {
+      if (e.button !== 0) return;
+      if (e.detail === 2) return selectSection(m, false);
+      V.scrollX = Math.max(0, m.start - laneEl().clientWidth * S.view.samplesPerPx * 0.1);
+      d("markers.recall", { number: i + 1 }, "overview section");
+    } }, m.name)));
   // Alt held: scrub, whatever is under the pointer (clip, trim edge, gain line, curve).
   // Capture phase, so no other gesture sees the press. Track headers keep their own.
   tracks.addEventListener("mousedown", (e) => { if (e.button === 0 && e.altKey && e.clientX >= $(".ruler-lanes").getBoundingClientRect().left) scrub(e, "Alt-drag on tracks"); }, true);
@@ -1047,16 +1072,90 @@ const trackMap = {
     }
   },
 };
-// A click on the marker ruler selects from the marker before it to the next one.
-function markerSpan(e) {
-  e.stopPropagation();
-  if (V.rulerDragged) { V.rulerDragged = false; return; }
-  const at = xs(e.clientX - $(".ruler-lanes").getBoundingClientRect().left), ms = S.session.markers.map((m) => m.start);
-  let start = Math.max(0, ...ms.filter((m) => m <= at)), end = Math.min(...ms.filter((m) => m > at), Infinity);
-  if (end === Infinity) end = Core.sessionEnd();
-  if (e.shiftKey) { start = Math.min(start, S.edit.selection.start); end = Math.max(end, S.edit.selection.end); }
+// ---- Markers: flags on the bar ruler, sections on the overview, and markers inside clips. ----
+function selectSection(m, extend) {
+  const next = S.session.markers.find((x) => x.start > m.start);
+  let start = m.start, end = next ? next.start : Core.sessionEnd();
+  if (extend) { start = Math.min(start, S.edit.selection.start); end = Math.max(end, S.edit.selection.end); }
   const tracks = S.edit.selectedTracks.size ? [...S.edit.selectedTracks] : visTracks().map((t) => t.id);
-  d("edit.select", { tracks, clips: [], start, end }, "marker ruler span");
+  d("edit.select", { tracks, clips: [], start, end }, "section");
+}
+function itemMenu(e, rename, remove) {
+  e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
+  popup([{ label: "Rename…", run: rename }, { label: "Delete", run: remove }], e.clientX, e.clientY, 0);
+}
+function markerFlag(m, i) {
+  const rename = () => valueBox("marker name", m.name, (v) => d("markers.edit", { id: m.id, name: v.trim() }, "ruler"));
+  return h("span", { cls: "marker", style: { left: sx(m.start) + "px" }, title: "Click: go there. Drag: move. Double-click: select the section (Shift: extend). Right-click: rename, delete",
+    onclick: (e) => e.stopPropagation(),
+    oncontextmenu: (e) => itemMenu(e, rename, () => d("markers.delete", { id: m.id }, "ruler")),
+    onmousedown: (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const el = e.currentTarget, x0 = e.clientX, dbl = e.detail === 2, shift = e.shiftKey;
+      let at = m.start, moved = false;
+      follow(e, (dx, dy, ev) => {
+        if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+        moved = true; at = Math.max(0, snap(m.start + dx * S.view.samplesPerPx));
+        el.style.left = sx(at) + "px"; showPos(ev, posText(at));
+      }, (ok) => {
+        if (!ok) { el.style.left = sx(m.start) + "px"; return; }
+        if (moved) d("markers.edit", { id: m.id, start: at }, "ruler drag");
+        else if (dbl || shift) selectSection(m, shift);
+        else d("markers.recall", { number: i + 1 }, "ruler");
+      });
+    } }, m.name);
+}
+function clipMarks(c) {
+  return (c.markers || []).filter((m) => m.t >= 0 && m.t < c.length).map((m) => {
+    const rename = () => valueBox("clip marker name", m.name, (v) => d("clip.marker_set", { clip: c.id, marker: m.id, name: v.trim() || m.name }, "clip marker"));
+    return h("span", { cls: "cmark", style: { left: m.t / S.view.samplesPerPx + "px" }, title: "Clip marker. Double-click: rename. Right-click: delete",
+      onmousedown: (e) => { e.stopPropagation(); if (e.button === 0 && e.detail === 2) rename(); },
+      ondblclick: (e) => e.stopPropagation(),
+      oncontextmenu: (e) => itemMenu(e, rename, () => d("clip.marker_set", { clip: c.id, marker: m.id, name: null }, "clip marker")) }, m.name);
+  });
+}
+let HOVER = null; // the position under the pointer, over a track
+addEventListener("mousemove", (e) => { const lane = e.target.closest?.("#tracks-scroll .lane"); HOVER = lane ? xs(e.clientX - lane.getBoundingClientRect().left) : null; });
+// M: with clips selected, a marker inside each (under the pointer, else at the cursor, else at the clip start); else a song marker.
+function addMarker() {
+  const cursor = S.transport.playing ? S.transport.playhead : S.edit.selection.start;
+  const clips = [...S.edit.selectedClips].map((id) => Core.findClip(id)?.[1]).filter(Boolean);
+  if (!clips.length) return d("markers.add", { at: Math.round(cursor) }, "key M");
+  const inside = (c, at) => at !== null && at >= c.start && at < c.start + c.length;
+  const under = clips.filter((c) => inside(c, HOVER));
+  for (const c of under.length ? under : clips) {
+    const at = inside(c, HOVER) ? snap(HOVER) : inside(c, cursor) ? cursor : c.start;
+    d("clip.marker_add", { clip: c.id, at: Math.min(c.length - 1, Math.max(0, at - c.start)) }, "key M");
+  }
+}
+// ---- Song lane: the tempo curve, with time signature, key and chord flags on bar lines. ----
+function songLane() {
+  const lane = h("div", { cls: "ruler-lane song", title: "Tempo: click the line to add a point, drag it, double-click to delete. Right-click: time signature, key or chord at that bar" });
+  const spBar = Core.samplesPerBar(), flagBox = (f) => valueBox({ meter: "time signature", key: "key", chord: "chord" }[f.kind], f.text, (v) => d("session.flag_set", { ...f, id: f.id || undefined, text: v }, "song lane"));
+  const stop = (e) => e.stopPropagation();
+  lane.onclick = stop; lane.ondblclick = stop;
+  lane.append(...meterFlags().map((f) => h("span", { cls: "sflag " + f.kind, style: { left: sx(f.bar * spBar) + "px" },
+    onmousedown: (e) => { e.stopPropagation(); if (e.button === 0 && e.detail === 2) flagBox(f); },
+    oncontextmenu: (e) => itemMenu(e, () => flagBox(f), () => d("session.flag_set", { ...f, text: null }, "song lane")) }, f.text)),
+    ...tempoPoints().map((p) => h("span", { cls: "tempo-value", style: { left: sx(p.t) + "px" } }, String(+p.v.toFixed(1)))));
+  requestAnimationFrame(() => {
+    if (!lane.isConnected) return;
+    const cv = makeCurve({ host: lane, kind: "tempo", pts: tempoPoints(), def: S.session.bpm, top: 18, h: lane.clientHeight - 22, width: lane.clientWidth, toX: sx,
+      toT: (x) => Math.max(0, Math.round(xs(x))), t0: 0, t1: Core.sessionEnd() * 1.15, commit: (points) => d("session.tempo_curve_set", { points }, "song lane") });
+    lane.onmousedown = (e) => {
+      e.stopPropagation();
+      if (e.button !== 0) return;
+      const r = lane.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, hit = cv.hit(x, y);
+      if (hit) cv.down(e, x, y, hit);
+    };
+  });
+  lane.oncontextmenu = (e) => {
+    e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
+    const bar = Math.max(0, Math.floor(xs(e.clientX - lane.getBoundingClientRect().left) / spBar));
+    popup([["meter", "Time Signature", "7/8"], ["key", "Key", "A minor"], ["chord", "Chord", "Am7"]].map(([kind, name, eg]) => ({ label: `Add ${name} at bar ${bar + 1}…`, run: () => flagBox({ kind, bar, text: eg }) })), e.clientX, e.clientY, 0);
+  };
+  return lane;
 }
 // Tab: the next (or previous) clip edge on the selected tracks; with transients, hits and notes.
 function tabStops(t, transients) {
@@ -1189,7 +1288,7 @@ function trackRow(t, grid) {
       const clip = h("div", { cls: "clip" + (S.edit.selectedClips.has(c.id) ? " sel" : ""), "data-clip": c.id, "data-track": t.id,
         style: { left: sx(c.start) + "px", width: c.length / S.view.samplesPerPx + "px", background: rgb(t.color.map((v) => v * 0.35)) },
         ondblclick: () => selectRange([t.id], c.start, c.start + c.length, "clip") },
-        h("div", { cls: "cbar", title: c.link ? "Linked clip: note edits apply to every copy. Drag to move" : "Drag to move the clip" }, (c.link ? "⛓ " : "") + c.name), h("canvas"),
+        h("div", { cls: "cbar", title: c.link ? "Linked clip: note edits apply to every copy. Drag to move" : "Drag to move the clip" }, (c.link ? "⛓ " : "") + c.name), h("canvas"), ...clipMarks(c),
         c.length / S.view.samplesPerPx >= 24 ? [h("div", { cls: "trim l", title: "Drag to trim the start" }), h("div", { cls: "trim r", title: "Drag to trim the end" })] : null);
       lane.append(clip);
     }
@@ -1343,7 +1442,7 @@ h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick:
 // its middle. Gestures: click the line to add a point; drag a point; drag a segment up/down;
 // drag the middle handle to bend; double-click or Alt-click a point to delete it. In an
 // automation lane, a drag on empty space draws freehand. One commit per gesture.
-const CURVES = { volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
+const CURVES = { tempo: { lo: 40, hi: 220 }, volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
 const SVGNS = "http://www.w3.org/2000/svg";
 function curveAt(pts, t, def, span) {
   if (!pts.length) return def;
@@ -2098,7 +2197,7 @@ const PAL_GROUPS = [["action", "Actions", 6], ["clip", "Clips", 6], ["track", "T
 const PAL_BADGE = { action: "›", clip: "▭", track: "≡", marker: "⚑", file: "♫", help: "?" };
 const HELP = () => [
   { title: "Search (Ctrl+K)", detail: "One box for actions, clips, tracks, markers, files and help. Prefixes: > actions, @ clips, # tracks, ! markers, ? help. Ctrl+F opens it on clips. Enter opens the result; on clips, Alt+Enter selects every match." },
-  { title: "Keyboard basics", detail: ", / . nudge by a grid step (Ctrl: 1 ms) · Space play the selection / stop · Shift+Space loop · Enter while playing: stop here · Tab / Shift+Tab clip edges · Ctrl+←/→ transients · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
+  { title: "Keyboard basics", detail: "M marker (inside the selected clip, else on the song) · , / . nudge by a grid step (Ctrl: 1 ms) · Space play the selection / stop · Shift+Space loop · Enter while playing: stop here · Tab / Shift+Tab clip edges · Ctrl+←/→ transients · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
   ...(window.SC_CHANGES || []).map((c) => ({ title: c.title, detail: c.detail })),
 ];
 function menuLeaves() {
@@ -2129,6 +2228,8 @@ function paletteItems() {
     add("clip", words.length || kind === "clip" ? palMatch(words, c.name, t.name) : -1, c.name, `${t.name} · bar ${Core.barsBeats(c.start).bar} · ${Core.minSecs(c.start)}`, () => gotoClip(t, c));
   for (const t of S.session.tracks)
     add("track", palMatch(words, t.name, t.kind), t.name, t.kind + (t.hidden ? " · hidden" : "") + (folderOf(t) ? ` · in ${folderOf(t).name}` : ""), () => gotoTrack(t));
+  for (const t of S.session.tracks) for (const c of t.clips) for (const m of c.markers || []) if (m.t >= 0 && m.t < c.length)
+    add("marker", palMatch(words, m.name, c.name, "marker"), m.name, `In ${c.name} · ${Core.minSecs(c.start + m.t)}`, () => { gotoClip(t, c); d("edit.select", { start: c.start + m.t, end: c.start + m.t }, "search"); });
   S.session.markers.forEach((m, i) => add("marker", palMatch(words, m.name, "marker"), m.name, `Marker ${i + 1} · ${Core.minSecs(m.start)}`, () => d("markers.recall", { number: i + 1 }, "search")));
   for (const s of Core.sources()) add("file", palMatch(words, s.name, "file"), s.name, `File · ${s.channels}ch · ${s.used ? s.used + " clips" : "unused"}`, () => { V.bottom = "files"; render(); });
   for (const hl of HELP()) add("help", palMatch(words, hl.title, hl.detail), hl.title, hl.detail, () => { V.dialog = { title: hl.title, id: "help", body: hl.detail }; render(); });
@@ -2285,6 +2386,7 @@ addEventListener("keydown", (e) => {
   if ((e.key === "," || e.key === ".") && !e.altKey && V.window === "edit" && !openMenu && !V.dialog) {
     e.preventDefault(); nudge(e.key === "." ? 1 : -1, e.ctrlKey || e.metaKey, "key " + (e.ctrlKey ? "Ctrl+" : "") + e.key); return;
   }
+  if (e.key.toLowerCase() === "m" && !e.ctrlKey && !e.metaKey && !e.altKey && V.window === "edit" && !openMenu && !V.dialog) { e.preventDefault(); addMarker(); return; }
   if (e.key === "Enter" && S.transport.playing && !openMenu && !V.dialog) { e.preventDefault(); d("transport.stop_here", {}, "key Enter"); return; }
   if (V.window === "edit" && !V.dialog && !e.altKey && !e.metaKey) {
     const hits = e.ctrlKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");

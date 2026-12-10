@@ -408,3 +408,23 @@ button { font: inherit; color: inherit; }
 .master .bars { flex: 1; display: flex; gap: 2px; min-height: 0; }
 .master .bars div { flex: 1; background: #14210f; display: flex; flex-direction: column; justify-content: flex-end; }
 .master .bars i { display: block; height: 0; background: #4caf50; }
+
+.ruler-labels .bars-label { height: 32px; line-height: 46px; }
+.ruler-lanes .ruler-lane.bars-lane { height: 32px; }
+.bars-lane .tick:not(.sub) { top: 14px; height: 18px; line-height: 18px; }
+.bars-lane .marker { top: 0; line-height: 14px; font-size: 11px; z-index: 2; }
+.ruler-lanes .ruler-lane.song { height: 64px; overflow: hidden; border-top: 1px solid #444; cursor: default; }
+.ruler-labels .song-label { height: 65px; line-height: 64px; }
+.song svg.curve { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.song svg.curve path { fill: none; stroke: #3fbf6a; stroke-width: 1.5; }
+.song svg.curve circle { fill: #3fbf6a; }
+.sflag { position: absolute; top: 1px; z-index: 2; padding: 0 4px; font-size: 11px; line-height: 14px; border-left: 2px solid #5c9be6; background: #1d2c3d; cursor: pointer; white-space: nowrap; }
+.sflag.key { border-color: #c792ea; margin-left: 30px; }
+.sflag.chord { border-color: #f0c419; margin-left: 90px; }
+.tempo-value { position: absolute; bottom: 1px; font-size: 10px; color: #3fbf6a; pointer-events: none; padding-left: 5px; }
+.cmark { position: absolute; top: 15px; bottom: 0; border-left: 1px solid #f0c419; padding-left: 3px; font-size: 10px; color: #f0c419; white-space: nowrap; z-index: 3; cursor: pointer; text-shadow: 0 0 3px #000; }
+.edit { grid-template-rows: auto 1fr 40px; }
+.mmcol { display: grid; grid-template-rows: 14px minmax(0, 1fr); min-width: 0; min-height: 0; }
+.sections { position: relative; overflow: hidden; user-select: none; }
+.section { position: absolute; top: 0; bottom: 0; overflow: hidden; white-space: nowrap; font-size: 10px; line-height: 14px; padding-left: 3px; border-left: 1px solid #000; cursor: pointer; background: #3a4a6a; }
+.section.s1 { background: #4a5a34; } .section.s2 { background: #6a4630; } .section.s3 { background: #533a63; }
