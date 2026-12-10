@@ -627,9 +627,9 @@ button.hb.rec { padding: 0; }
 .gnode .ghead { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0; border: 0; white-space: nowrap; }
 .gnode .gname { color: #d3d7de; font-weight: 600; }
 .t-track .gname, .t-bus .gname, .t-master .gname { font-size: 13px; font-weight: 700; color: #fff; }
-.t-polarity .gname::before, .t-gain .gname::before, .t-pan .gname::before, .t-mute .gname::before, .t-crossfader .gname::before, .t-envelope .gname::before, .t-automation .gname::before { color: #8b929e; margin-right: 4px; font-weight: 400; }
+.t-polarity .gname::before, .t-gain .gname::before, .t-pan .gname::before, .t-mute .gname::before, .t-crossfader .gname::before, .t-envelope .gname::before { color: #8b929e; margin-right: 4px; font-weight: 400; }
 .t-polarity .gname::before { content: "ø"; } .t-gain .gname::before { content: "◢"; } .t-pan .gname::before { content: "↔"; } .t-mute .gname::before { content: "⊘"; } .t-crossfader .gname::before { content: "⨉"; }
-.t-envelope .gname::before { content: "∿"; } .t-automation .gname::before { content: "╱"; }
+.t-envelope .gname::before { content: "∿"; }
 .gnode.off .ghead { opacity: .4; text-decoration: line-through; }
 .gnode .gfoot { display: flex; align-items: center; gap: 3px; }
 .gnode .hb { width: 18px; height: 14px; font-size: 9px; }
@@ -704,6 +704,7 @@ button.hb.rec { padding: 0; }
 
 .auto-lane .arrangement-ghost { opacity: .35; }
 .auto-lane .arrangement-ghost circle { display: none; }
-.gworld > .auto-attached { box-sizing: border-box; min-width: 0; }
-.auto-attached .ghead { min-width: 0; overflow: hidden; }
-.auto-attached .gtag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-badge { flex: none; padding: 0 4px; border-radius: 2px; background: #e0b050; color: #242019; font-size: 10px; }
+.ga-description { color: #d3c7a6; font-size: 10px; white-space: nowrap; }
+.gworld > .gnode.auto-attached { box-sizing: border-box; border-style: solid; border-top-left-radius: 5px; border-top-right-radius: 5px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }
+.gworld > .gnode.auto-attached.sel { box-shadow: 0 0 0 1px #8cc4ff; z-index: 1; }
