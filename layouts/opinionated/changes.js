@@ -144,6 +144,9 @@ window.SC_CHANGES = [
     detail: "The toolbar of the mixer shows the song: bars, sections and clips. Click to put the playhead, drag to select (Shift extends, Ctrl frees the snap), Alt-drag to scrub, click a section to go there and double-click to select it. Space plays the selection, Shift+Space and the loop button loop it. It is the Edit window's selection; Edit ⤢ opens that window there.",
     reason: "Mixing is mostly listening to one part again and again. Choosing that part should not mean leaving the mixer." },
   { area: "Mix", title: "Faders in a dock under the graph",
-    detail: "Faders, pan, S, M, send levels and meters side by side in the bottom panel, for the selected nodes (a bus brings its tracks) or all of them. Drag its top edge to trade graph space for longer faders. The nodes have no faders.",
+    detail: "Faders, pan, S, M, send levels and meters side by side in the bottom panel, for the selected nodes (a bus brings its tracks) or all of them. Drag its top edge to trade graph space for longer faders. The nodes have no faders. Each strip has S, M and B (bypass).",
     reason: "The graph answers where sound goes, the dock how loud. Balancing needs faders aligned next to each other, which a free canvas cannot give." },
+  { area: "Mix", title: "Solo, Mute and Bypass on every node",
+    detail: "Each node and strip has S, M and B. S and M are the Edit window's. B skips the node's plug-ins and keeps fader, pan and sends; each plug-in keeps its own bypass. Shift-click B does all tracks. On a follower, B stops it driving its parameters.",
+    reason: "Comparing processed with raw, or with one modulation off, is constant work. It should be one click where you are looking." },
 ];

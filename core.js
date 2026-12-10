@@ -364,6 +364,8 @@ const Core = (() => {
     "options.countoff": ({ value } = {}) => { state.transport.countoff = value ?? !state.transport.countoff; return { value: state.transport.countoff }; },
 
     "mix.mute": (p) => flag(p, "mute", "Mute"),
+    // Skip a track's plug-ins; each one keeps its own bypass.
+    "track.bypass_inserts": (p) => flag({ ...p, value: p.bypass }, "bypass", "Bypass Inserts"),
     // exclusive (demo extension): solo these alone; again on the only soloed ones: clear.
     "mix.solo": (p) => {
       if (!p.exclusive) return flag(p, "solo", "Solo");
@@ -731,6 +733,7 @@ const Core = (() => {
       if (!f) return { ok: false, note: "no follower" };
       snapshot("Follower");
       if (p.speed) f.speed = p.speed;
+      if (p.bypass !== undefined) f.off = p.bypass; // Demo only: followers are not in the engine
       if (p.source !== undefined) f.source = p.source;
       if (p.target !== undefined) { if (p.amount === null) f.targets.splice(p.target, 1); else f.targets[p.target].amount = p.amount; }
       return { follower: f.id, speed: f.speed, links: f.targets.length };

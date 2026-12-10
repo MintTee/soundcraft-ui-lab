@@ -522,6 +522,8 @@ button { font: inherit; color: inherit; }
 .gchip { background: var(--accent-soft); border: 1px solid #4a6f9e; border-radius: 3px; padding: 1px 7px; font-size: 11px; white-space: nowrap; }
 .gchip:not(.plugin) { background: var(--panel-3); border-color: #555; }
 .gchip.off { opacity: .45; text-decoration: line-through; }
+.hb.byp { color: #9fe0d0; border-color: #3f7a6e; } .hb.byp.on { background: #3fbfa5; color: #111; border-color: #a5f0e0; }
+.gfol.off { opacity: .5; }
 .gadd { color: var(--text-dim); border: 1px dashed #555; border-radius: 3px; padding: 0 6px; cursor: pointer; }
 .gadd:hover { color: var(--text); }
 .gmark { width: 3px; height: 18px; background: #e0b050; border-radius: 2px; }

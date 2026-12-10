@@ -90,9 +90,10 @@ function fitGraph() {
 
 function node(t) {
   const sum = t.kind === "Aux" && membersOf(t).length > 0, bus = t.kind === "Aux" || t.kind === "Master";
-  const chip = (b) => h("span", { cls: "gchip " + b.type + (b.bypass ? " off" : "") + (b.key && byId(b.key) ? " keyed" : ""), "data-block": b.id,
+  const off = (b) => b.bypass || (t.mixer.bypass && b.type === "plugin");
+  const chip = (b) => h("span", { cls: "gchip " + b.type + (off(b) ? " off" : "") + (b.key && byId(b.key) ? " keyed" : ""), "data-block": b.id,
     title: (b.key && byId(b.key) ? `Sidechain from ${byId(b.key).name} · ` : "") + "Click: parameters · drag: reorder or move · double-click: open · right-click: more",
-    onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.key && byId(b.key) ? h("i", { cls: "gkeyi" }, h("i", { "data-gr": b.key })) : null, b.name);
+    onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.key && byId(b.key) ? h("i", { cls: "gkeyi" }, h("i", off(b) ? {} : { "data-gr": b.key })) : null, b.name);
   // Parameter pills: those a follower drives, and all of an opened block's.
   const links = followers().flatMap(({ f, links }) => links.filter((x) => x.t === t).map((x) => ({ ...x, f })));
   const pills = Core.chainOf(t).flatMap((b) => Object.entries(paramsOf(b)).map(([param, base]) => {
@@ -107,7 +108,7 @@ function node(t) {
   return h("div", { cls: "gnode" + (bus ? " bus" : "") + (sum ? " sum" : "") + (selected(t) ? " sel" : "") + (t.mixer.mute ? " muted" : ""), "data-node": t.id,
     "data-id": t.id, "data-drop": bus ? t.id : null, onmousedown: (e) => nodeDown(e, t), onmouseenter: hover(true), onmouseleave: hover(false) },
     h("div", { cls: "grow" }, h("div", { cls: "ghead", style: { borderColor: hex(t) } }, sum ? h("b", { cls: "gsigma", title: `Adds its inputs (${word()})` }, "Σ") : null, h("span", { cls: "gname" }, t.name),
-      sum ? h("span", { cls: "gtag" }, word()) : null, t.mixer.solo ? h("b", { cls: "gsolo" }, "S") : null, t.mixer.mute ? h("b", { cls: "gmute" }, "M") : null,
+      sum ? h("span", { cls: "gtag" }, word()) : null, h("div", { cls: "btns mini", onmousedown: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() }, ...smb(t, "mix graph")),
       h("span", { cls: "gmeter", "data-g": t.id }, h("i"))),
     h("div", { cls: "gchain" }, ...Core.chainOf(t).map(chip),
       h("span", { cls: "gadd", title: "Add a block", onmousedown: (e) => e.stopPropagation(), onclick: (e) => addMenu(e, t) }, "+"))),
@@ -116,11 +117,22 @@ function node(t) {
     t.kind === "Master" ? null : port("gsend" + (sendsOf(t).length ? " used" : ""), `Send: drag to a ${word()}`, (e) => wireDown(e, t, "send")));
 }
 
+// Solo, Mute and Bypass, on a node and on its strip: the Edit window's S and M.
+const bypassBtn = (on, click) => h("span", { cls: "hb byp" + (on ? " on" : ""), title: "Bypass: skip the plug-ins. Shift-click: all tracks", onclick: click }, "B");
+const bypass = (e, ids, on, src) => d("track.bypass_inserts", { tracks: e.shiftKey ? mixTracks().map((t) => t.id) : ids, bypass: !on }, src);
+const smb = (t, src) => [
+  h("span", { cls: "hb solo" + (t.mixer.solo ? " on" : ""), title: "Solo: this one alone. Shift-click: add to the soloed ones", onclick: (e) => soloClick(e, linked(t), src) }, "S"),
+  h("span", { cls: "hb mute" + (t.mixer.mute ? " on" : ""), title: "Mute", onclick: () => d("mix.mute", { tracks: linked(t) }, src) }, "M"),
+  bypassBtn(t.mixer.bypass, (e) => bypass(e, [t.id], t.mixer.bypass, src)),
+];
+
 // A follower: a track's level, turned into a control value for the parameters it is wired to.
 function followerNode({ f, links }) {
   const src = byId(f.source);
-  return h("div", { cls: "gfol", "data-id": "f" + f.id, "data-fol": f.id, title: "Follower: drag its ● onto a parameter · right-click: speed, remove", onmousedown: (e) => followerDown(e, f), oncontextmenu: (e) => followerMenu(e, f) },
-    h("div", { cls: "grow" }, h("div", { cls: "ghead" }, h("span", { cls: "gname" }, "Follower"), h("span", { cls: "gtag" }, f.speed), h("span", { cls: "gmeter", "data-env": f.id }, h("i")))),
+  return h("div", { cls: "gfol" + (f.off ? " off" : ""), "data-id": "f" + f.id, "data-fol": f.id, title: "Follower: drag its ● onto a parameter · right-click: speed, remove", onmousedown: (e) => followerDown(e, f), oncontextmenu: (e) => followerMenu(e, f) },
+    h("div", { cls: "grow" }, h("div", { cls: "ghead" }, h("span", { cls: "gname" }, "Follower"), h("span", { cls: "gtag" }, f.speed),
+      h("div", { cls: "btns mini", onmousedown: (e) => e.stopPropagation() }, h("span", { cls: "hb byp" + (f.off ? " on" : ""), title: "Bypass: stop driving its parameters", onclick: () => d("mod.set", { follower: f.id, bypass: !f.off }, "mix graph") }, "B")),
+      h("span", { cls: "gmeter", "data-env": f.id }, h("i")))),
     h("div", { cls: "gfsub" }, `of ${src.name} · ${links.length} link${links.length === 1 ? "" : "s"}`),
     h("span", { cls: "gout", title: "Drag onto a parameter or a plug-in", onmousedown: (e) => wireDown(e, null, "mod", f) }));
 }
@@ -673,7 +685,7 @@ function dockStrip(t) {
   const range = (min, max, value, title, commit) => h("input", { type: "range", min, max, step: max > 1 ? 1 : 0.05, value, title, onchange: (e) => commit(+e.target.value) });
   return h("div", { cls: "gstrip" + (selected(t) ? " sel" : "") + (MASTER_ONLY(t) ? " master-strip" : "") },
     h("div", { cls: "gsname", style: { borderColor: hex(t) }, title: t.name, onclick: (e) => select([t.id], e.shiftKey || e.ctrlKey) }, t.name),
-    h("div", { cls: "btns" }, btn("solo", "S", m.solo, (e) => soloClick(e, linked(t), "fader dock")), btn("mute", "M", m.mute, () => d("mix.mute", { tracks: linked(t) }, "fader dock"))),
+    h("div", { cls: "btns mini" }, ...smb(t, "fader dock")),
     h("div", { cls: "gtop" }, ...m.pan.map((value, index) => range(-1, 1, value, m.pan.length > 1 ? `Pan ${index ? "right" : "left"} channel` : "Pan", (pan) => d("mix.pan", { tracks: [t.id], pan, index }, "fader dock"))),
     ...sendsOf(t).map(({ slot, send, bus }) => h("label", { cls: "gsendrow" }, h("span", {}, `→${bus.name} ${Math.round(send.db)}`),
       range(-60, 12, send.db, `Send to ${bus.name} (dB)`, (v) => d("mix.send_level", { track: t.id, slot, db: v }, "fader dock"))))),
@@ -699,7 +711,7 @@ function groupStrip(f) {
   const btn = (cls, text, on, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, onclick: click }, text);
   return h("div", { cls: "gstrip group", style: { borderColor: hex(f) } },
     h("div", { cls: "gsname", style: { borderColor: hex(f) }, title: "Group " + f.name, onclick: () => select(ids) }, f.name),
-    h("div", { cls: "btns" }, btn("solo", "S", mates.every((t) => t.mixer.solo), (e) => soloClick(e, ids, "fader dock")), btn("mute", "M", mates.every((t) => t.mixer.mute), () => d("mix.mute", { tracks: ids }, "fader dock"))),
+    h("div", { cls: "btns mini" }, btn("solo", "S", mates.every((t) => t.mixer.solo), (e) => soloClick(e, ids, "fader dock")), btn("mute", "M", mates.every((t) => t.mixer.mute), () => d("mix.mute", { tracks: ids }, "fader dock")), bypassBtn(mates.every((t) => t.mixer.bypass), (e) => bypass(e, ids, mates.every((t) => t.mixer.bypass), "fader dock"))),
     h("div", { cls: "gtop" }, h("span", { cls: "gtag" }, "group"),
       h("button", { cls: "tbtn", title: "Group automation, in the Edit window", onclick: () => { d("window.edit", {}, "fader dock"); d("demo.automation_editor", { track: f.id }, "fader dock"); } }, "Auto")),
     h("div", { cls: "gfrow" }, fader), readout);
@@ -779,8 +791,8 @@ drawMeters = function () {
   // Gain reduction on keyed chips; follower envelopes and the values they move.
   document.querySelectorAll("[data-gr]").forEach((x) => { x.style.height = (live ? Math.min(1, levels.get(+x.dataset.gr) || 0) * 100 : 0) + "%"; });
   for (const { f } of followers()) {
-    const to = live ? Math.min(1, levels.get(f.source) || 0) : 0, now = ENV.get(f.id) || 0, [a, r] = SPEEDS[f.speed];
-    ENV.set(f.id, live ? now + (to - now) * (to > now ? a : r) : 0);
+    const on = live && !f.off, to = on ? Math.min(1, levels.get(f.source) || 0) : 0, now = ENV.get(f.id) || 0, [a, r] = SPEEDS[f.speed];
+    ENV.set(f.id, on ? now + (to - now) * (to > now ? a : r) : 0);
     const m = $(`[data-env="${f.id}"]`);
     if (m) m.firstChild.style.width = ENV.get(f.id) * 100 + "%";
   }
