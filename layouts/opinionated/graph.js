@@ -45,7 +45,7 @@ renderMix = function () {
   el.replaceChildren(world, h("div", { cls: "gbar" },
     tbtnG("Bus from selection", "Put the selected tracks in a new bus (G)", () => groupSelection("mix graph button")),
     tbtnG("Tidy", "Place every node automatically again (T)", () => d("demo.graph_tidy", {}, "mix graph button")),
-    h("span", { cls: "ghint" }, "Drag a track onto a bus to route it · drag ● to an output, ◆ to send · drag plug-ins between tracks · wheel pans, Ctrl+wheel zooms")));
+    h("span", { cls: "ghint" }, "Drag empty space to move, Shift-drag to select · drag a track onto a bus · ● output, ◆ send · wheel pans, Ctrl+wheel zooms")));
   layout(world, tops);
   placeWorld();
   drawWires();
@@ -57,7 +57,7 @@ function fitGraph() {
   if (!nodes.length) return;
   const w = Math.max(...nodes.map((n) => n.offsetLeft + n.offsetWidth)), t = Math.min(...nodes.map((n) => n.offsetTop)), b = Math.max(...nodes.map((n) => n.offsetTop + n.offsetHeight));
   const el = $("#center");
-  G.zoom = Math.max(0.35, Math.min(1.2, (el.clientWidth - 48) / w, (el.clientHeight - 56) / (b - t)));
+  G.zoom = Math.max(0.6, Math.min(1.2, (el.clientWidth - 48) / w, (el.clientHeight - 56) / (b - t)));
   G.pan = { x: 24, y: 44 - t * G.zoom };
   placeWorld();
 }
@@ -188,6 +188,8 @@ function nodeDown(e, t) {
   follow(e, (dx, dy, ev) => {
     last = ev;
     moving.forEach((x) => { x.el.style.transform = `translate(${dx / G.zoom}px, ${dy / G.zoom}px)`; x.el.classList.add("dragging"); });
+    drawWires();
+    if (S.transport.playing) drawMeters();
     target = t.kind === "Master" ? null : dropAt(ev, moving.map((x) => x.id));
     highlight(target);
     if (target) showPos(ev, "→ " + target.name, "Release to route"); else hidePos();
@@ -262,17 +264,20 @@ function chipDown(e, t, b) {
     if (at !== i) d("chain.move", { track: t.id, block: b.id, to: at }, "mix graph drag");
   });
 }
-// Empty space: drag a selection box. Middle drag: pan.
+// Empty space: drag to move the canvas (middle drag too). Shift or Ctrl+drag: selection box.
 function canvasDown(e) {
   closeMenus();
-  if (e.button === 1) {
-    e.preventDefault();
-    const x = G.pan.x, y = G.pan.y;
-    return follow(e, (dx, dy) => { G.pan.x = x + dx; G.pan.y = y + dy; placeWorld(); }, () => {});
-  }
-  if (e.button !== 0 || e.target.closest(".gbar")) return;
-  const lasso = h("div", { cls: "glasso" });
+  if (e.target.closest(".gbar") || e.button > 1) return;
   const add = e.shiftKey || e.ctrlKey || e.metaKey;
+  if (e.button === 1 || !add) {
+    e.preventDefault();
+    const x = G.pan.x, y = G.pan.y, el = $("#center");
+    return follow(e, (dx, dy) => { el.classList.add("panning"); G.pan.x = x + dx; G.pan.y = y + dy; placeWorld(); }, (ok, moved) => {
+      el.classList.remove("panning");
+      if (!ok) { G.pan = { x, y }; placeWorld(); } else if (!moved && e.button === 0) select([]);
+    });
+  }
+  const lasso = h("div", { cls: "glasso" });
   let r = null;
   follow(e, (dx, dy, ev) => {
     r = { l: Math.min(e.clientX, ev.clientX), t: Math.min(e.clientY, ev.clientY), r: Math.max(e.clientX, ev.clientX), b: Math.max(e.clientY, ev.clientY) };
@@ -280,11 +285,10 @@ function canvasDown(e) {
     if (!lasso.isConnected) document.body.append(lasso);
   }, (ok, moved) => {
     lasso.remove();
-    if (!ok) return;
-    if (!moved) return add ? null : select([]);
+    if (!ok || !moved) return;
     const ids = [...document.querySelectorAll("#gworld .gnode")].filter((n) => { const c = n.getBoundingClientRect(); return c.left < r.r && c.right > r.l && c.top < r.b && c.bottom > r.t; })
       .map((n) => +n.dataset.node);
-    select(ids, add);
+    select(ids, true);
   });
 }
 
@@ -373,9 +377,13 @@ renderBottom = function () {
 const baseTabs = renderTabs;
 renderTabs = function () {
   baseTabs();
-  $("#tabs").prepend(h("span", { cls: "tab" + (V.window === "mix" ? " on" : ""), title: "Ctrl+=", onclick: () => d("window.toggle_mix_edit", {}, "dock tabs") }, "MIX"));
+  $("#tabs").append(h("span", { cls: "tab" + (V.window === "mix" ? " on" : ""), title: "Ctrl+=", onclick: () => d("window.toggle_mix_edit", {}, "dock tabs") }, "MIX"));
   // A bottom-panel tab clicked from the graph goes back to the Edit window.
-  if (V.window === "mix") $("#tabs").querySelectorAll(".tab:not(:first-child)").forEach((x) => x.addEventListener("click", () => d("window.edit", {}, "dock tabs"), { capture: true }));
+  if (V.window === "mix") $("#tabs").querySelectorAll(".tab:not(:last-child)").forEach((x, i) => x.addEventListener("click", (e) => {
+    d("window.edit", {}, "dock tabs");
+    // The panel that was already open stays open: the tab's own toggle would close it.
+    if (V.bottom === ["midi", "automation", "memory", "history", "files"][i]) { e.stopImmediatePropagation(); render(); }
+  }, { capture: true }));
 };
 
 // ---------------- meters: nodes, dock and cables follow the signal ----------------
@@ -409,19 +417,69 @@ drawMeters = function () {
   document.querySelectorAll("#gwires .gwire:not(.rubber)").forEach((p) => {
     const t = byId(+p.dataset.src), send = p.dataset.send === undefined ? null : t.mixer.sends[+p.dataset.send];
     const v = live ? (levels.get(t.id) || 0) * (send ? 10 ** (send.db / 40) : 1) : 0;
-    // Grey when silent, brighter green with level, red when clipping.
+    // Grey and still when silent; flowing, brighter green with level, red when clipping.
+    p.classList.toggle("flow", v > 0.01);
     p.style.stroke = v <= 0.01 ? "" : v > 1 ? "#ff4d4d" : `hsl(140 ${40 + 50 * v}% ${30 + 40 * v}%)`;
   });
 };
 
 // ---------------- demo content ----------------
-// The demo session has no bus and no send: add a drum bus and three reverb sends, so that the
-// graph has something to show. Not an undo step.
+// The demo session is too small to show what a graph is for: grow it into a small song with
+// nested buses and effect returns. Not an undo step. Opinionated layout only.
 (() => {
-  const undo = S.undo.length, named = (n) => S.session.tracks.find((t) => t.name === n);
-  const verb = named("Verb"), drums = ["Kick", "Snare", "Hats"].map((n) => named(n)?.id).filter(Boolean);
-  if (drums.length) Core.dispatch("mix.group_to_bus", { tracks: drums, name: "Drums" }, "demo setup");
-  if (verb) [["Snare", -14], ["Lead", -10], ["Keys", -18]].forEach(([n, db]) => named(n) && Core.dispatch("mix.send", { track: named(n).id, bus: verb.id, level_db: db }, "demo setup"));
+  const undo = S.undo.length, tracks = S.session.tracks, named = (n) => tracks.find((t) => t.name === n);
+  if (!named("Kick") || !named("Verb")) return;
+  const bar = Core.samplesPerBar();
+  let id = Math.max(...tracks.flatMap((t) => [t.id, ...t.clips.map((c) => c.id)]));
+  const chain = (name, plugins, set = {}) => {
+    const m = named(name).mixer;
+    m.inserts = Array.from({ length: 5 }, (_, i) => plugins[i] ?? null);
+    Object.assign(m, set);
+    delete named(name).chain;
+  };
+  const add = (name, before, kind, color, spans) => {
+    const t = { id: ++id, name, kind, format: "Mono", color, view: kind === "Aux" ? "volume" : "waveform", height: "Medium",
+      clips: spans.map(([from, to]) => ({ id: ++id, name, start: Math.round(from * bar), length: Math.round((to - from) * bar), kind: "Audio" })),
+      mixer: { volume: 0, pan: [0], mute: false, solo: false, input: kind === "Aux" ? name : "In 1", output: MAIN_OUT, automation: "Read", inserts: Array(5).fill(null), sends: Array(5).fill(null) } };
+    tracks.splice(tracks.indexOf(named(before)), 0, t);
+    return t;
+  };
+  const drum = [222, 150, 72], gtr = [190, 110, 60], vox = [200, 90, 140], fx = [110, 130, 150];
+  add("Toms", "Bass", "Audio", drum, [[8, 9], [12, 13], [20, 21]]);
+  add("Overheads", "Bass", "Audio", drum, [[0, 24]]);
+  add("Gtr L", "Verb", "Audio", gtr, [[4, 12], [12, 20]]);
+  add("Gtr R", "Verb", "Audio", gtr, [[4, 12], [12, 20]]);
+  add("Vox", "Verb", "Audio", vox, [[4, 11], [12, 19]]);
+  add("Double", "Verb", "Audio", vox, [[12, 19]]);
+  add("Harm Hi", "Verb", "Audio", vox, [[12, 19]]);
+  add("Harm Lo", "Verb", "Audio", vox, [[12, 19]]);
+  add("Delay", "Master 1", "Aux", fx, []);
+  add("Smash", "Master 1", "Aux", fx, []);
+  chain("Kick", ["EQ7", "Comp"]);
+  chain("Snare", ["Gate", "EQ7", "Comp"], { volume: -4 });
+  chain("Hats", ["EQ7"]);
+  chain("Toms", ["Gate", "EQ7"], { volume: -7, pan: [0.25] });
+  chain("Overheads", ["EQ7"], { volume: -11 });
+  chain("Gtr L", ["Amp", "EQ7"], { volume: -9, pan: [-0.8] });
+  chain("Gtr R", ["Amp", "EQ7"], { volume: -9, pan: [0.8] });
+  chain("Vox", ["EQ7", "DeEsser", "Comp"], { volume: -3 });
+  chain("Double", ["EQ7", "Comp"], { volume: -12 });
+  chain("Harm Hi", ["EQ7"], { volume: -14, pan: [-0.5] });
+  chain("Harm Lo", ["EQ7"], { volume: -14, pan: [0.5] });
+  chain("Delay", ["Delay", "EQ7"], { volume: -6 });
+  chain("Smash", ["Comp", "Saturator"], { volume: -10 });
+  const bus = (name, members, plugins, volume = 0) => {
+    Core.dispatch("mix.group_to_bus", { tracks: members, name }, "demo setup");
+    chain(name, plugins, { volume });
+  };
+  bus("Drums", ["Kick", "Snare", "Hats", "Toms", "Overheads"], ["Comp", "Saturator"], -1);
+  bus("Guitars", ["Gtr L", "Gtr R"], ["EQ7", "Comp"], -2);
+  bus("Synths", ["Pad", "Keys", "Lead"], ["EQ7"], -3);
+  bus("BVs", ["Harm Hi", "Harm Lo"], ["EQ7", "Comp"]);
+  bus("Vocals", ["Vox", "Double", "BVs"], ["Comp", "EQ7"]);
+  [["Snare", "Verb", -14], ["Toms", "Verb", -16], ["Keys", "Verb", -18], ["Lead", "Verb", -12], ["Lead", "Delay", -16],
+    ["Vox", "Verb", -13], ["Vox", "Delay", -15], ["BVs", "Verb", -10], ["Gtr R", "Delay", -20], ["Drums", "Smash", -9], ["Bass", "Smash", -18]]
+    .forEach(([from, to, db]) => Core.dispatch("mix.send", { track: named(from).id, bus: named(to).id, level_db: db }, "demo setup"));
   S.undo.length = undo;
   S.edit.selectedTracks = new Set(); // so that the dock opens with every fader
 })();

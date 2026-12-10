@@ -1383,6 +1383,11 @@ function env(name, s) {
     case "Snare": return b % 2 === 1 ? Math.exp(-f * 7) * 0.8 : Math.exp(-((beat * 2) % 1) * 14) * 0.25 * (rand(b) > 0.5);
     case "Hats": return Math.exp(-((beat * 4) % 1) * 6) * 0.7;
     case "Bass": return ((beat * 2) % 1) < 0.8 ? 0.55 + 0.35 * rand(Math.floor(beat * 2)) : 0.05;
+    // The tracks the Mix graph adds (graph.js).
+    case "Toms": return Math.exp(-((beat * 2) % 1) * 8) * 0.8;
+    case "Overheads": return 0.2 + 0.4 * Math.exp(-((beat * 2) % 1) * 5);
+    case "Gtr L": case "Gtr R": return Math.exp(-((beat * 2) % 1) * 2) * (0.4 + 0.3 * rand(Math.floor(beat * 2) + name.length));
+    case "Vox": case "Double": case "Harm Hi": case "Harm Lo": return b % 8 === 7 ? 0.03 : 0.25 + 0.5 * rand(Math.floor(beat * 3)) * Math.abs(Math.sin(f * 3.1));
     default: return 0.22 + 0.06 * Math.sin(beat);
   }
 }
