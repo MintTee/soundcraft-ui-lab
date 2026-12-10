@@ -1556,8 +1556,8 @@ function makeCurve(o) {
 // ---- Automation editor: one large curve in the bottom panel ----
 // Its time axis is the timeline's (same left edge, width, scroll and zoom). It follows the
 // track selection, and shows the track's clips faintly behind the curve.
-// The chain in the bar is the track's signal path, in order; the fader is the last block, always
-// there. The editor shows the curve of the block picked in it.
+// The stack left of the curve is the track's signal path, top to bottom; the fader is the last
+// block, always there. The editor shows the curve of the block picked in it.
 const PICKED = new Map(); // track id -> picked block key ("volume" is the fader)
 const KIND = { gain: "volume", pan: "pan", mute: "mute", plugin: "mix" };
 const PLUGINS = ["EQ7", "Comp", "Satur", "Chorus", "Plate", "Max"];
@@ -1578,15 +1578,15 @@ function autoTrack() {
 const flatText = (kind, v) => (kind === "volume" ? `${v > 0 ? "+" : ""}${(+v).toFixed(1)} dB` : kind === "pan" ? (v ? `${Math.abs(Math.round(v))} ${v > 0 ? "R" : "L"}` : "C")
   : kind === "mute" ? (v ? "muted" : "playing") : Math.round(v) + " %");
 function pickBlock(t, key) { PICKED.set(t.id, key); render(); }
-// Drag a chip sideways to reorder; the fader stays last.
+// Drag a block up or down to reorder; the fader stays last.
 function chipDown(e, t, b) {
   if (e.button !== 0) return;
   e.preventDefault();
   const chip = e.currentTarget, others = [...chip.parentElement.querySelectorAll(".blk[data-block]")].filter((x) => x !== chip);
   let to = null;
   follow(e, (dx, dy, ev) => {
-    chip.style.transform = `translateX(${dx}px)`; chip.classList.add("dragging");
-    to = others.filter((x) => { const r = x.getBoundingClientRect(); return ev.clientX > r.left + r.width / 2; }).length;
+    chip.style.transform = `translateY(${dy}px)`; chip.classList.add("dragging");
+    to = others.filter((x) => { const r = x.getBoundingClientRect(); return ev.clientY > r.top + r.height / 2; }).length;
   }, (ok, moved) => {
     chip.style.transform = ""; chip.classList.remove("dragging");
     if (!ok) return;
@@ -1624,19 +1624,21 @@ function autoBar() {
   const t = autoTrack();
   if (!t) return [];
   const at = picked(t), off = t.mixer.automation === "Off";
-  const dot = (key) => ((t.auto?.[key] || []).length ? " has" : "");
-  const chips = Core.chainOf(t).map((b) => h("button", { cls: `tbtn param blk ${b.type}` + (at.key === blockKey(b) ? " on" : "") + (b.bypass ? " bypassed" : "") + dot(blockKey(b)), "data-block": b.id,
-    title: "Click: edit. Drag: reorder. Right-click: rename, bypass, duplicate, remove", onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name));
   return [h("span", { cls: "info" }, h("i", { cls: "swatch", style: { background: rgb(t.color) } }), t.name),
-    h("div", { cls: "chain" }, ...chips,
-      h("button", { cls: "tbtn add", title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
-        onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.left, r.bottom); } }, "+"),
-      h("span", { cls: "arrow" }, "→"),
-      h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume: always last", onclick: () => pickBlock(t, "volume") }, "Fader")),
     flatBox(t, at),
     h("button", { cls: "tbtn" + (writes(t) ? " armed" : ""), title: "Automation mode (writes to the fader)", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); choose(e, AUTO, t.mixer.automation, (v) => setAuto(t, v, "automation editor"), (v) => v.toLowerCase()); } }, (off ? "read" : t.mixer.automation.toLowerCase()) + " ▾"),
     h("button", { cls: "tbtn bypass" + (off ? " on" : ""), title: "Ignore this track's automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation editor") }, "⏻")];
+}
+function stack(t) {
+  const at = picked(t);
+  const dot = (key) => ((t.auto?.[key] || []).length ? " has" : "");
+  const chips = Core.chainOf(t).map((b) => h("button", { cls: `tbtn param blk ${b.type}` + (at.key === blockKey(b) ? " on" : "") + (b.bypass ? " bypassed" : "") + dot(blockKey(b)), "data-block": b.id,
+    title: "Click: edit. Drag: reorder. Right-click: rename, bypass, duplicate, remove", onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name));
+  return h("div", { cls: "ae-stack" }, ...chips,
+    h("button", { cls: "tbtn add", title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
+      onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.right, r.top); } }, "+ Add"),
+    h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume: always last", onclick: () => pickBlock(t, "volume") }, "Fader"));
 }
 // Behind a gain curve: the other gain curves, faintly, and their sum where it means something,
 // that is between plug-ins (order matters across them).
@@ -1667,7 +1669,7 @@ function autoBox() {
   if (!t) return h("div", {});
   const param = picked(t).kind, k = CURVES[param];
   return h("div", { cls: "autoed" + (t.mixer.automation === "Off" ? " bypassed" : "") },
-    h("div", { cls: "ae-scale" }, ...TICKS[param].map(([v, label]) => h("span", { style: { top: autoY(k, v) } }, label))),
+    h("div", { cls: "ae-left" }, stack(t), h("div", { cls: "ae-scale" }, ...TICKS[param].map(([v, label]) => h("span", { style: { top: autoY(k, v) } }, label)))),
     h("div", { cls: "lane auto-lane" }, ...TICKS[param].map(([v]) => h("div", { cls: "ae-line" + (v === 0 ? " zero" : ""), style: { top: autoY(k, v) } }))));
 }
 // Runs once the panel is in the page: it needs the ruler's place and the lane's size.
@@ -1704,6 +1706,7 @@ function drawAutoEditor() {
   };
   lane.onmousemove = (e) => { const hh = cv.hit(...at(e)); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
   box.onwheel = (e) => {
+    if (e.target.closest(".ae-stack")) return; // a tall stack scrolls
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) return zoomAround(e.clientX, Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002)), "wheel");
     V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * (e.deltaMode ? 20 : 1) * spp);
