@@ -151,15 +151,18 @@ function nodeEl(n) {
   if (bus) return rowEl(n, bus);
   const type = M.TYPES[n.type], prim = type.primary && type.primary !== "amount" ? type.primary : null, sub = about(n);
   const shown = Object.keys(n.params).filter((p) => p !== prim && (G.open.has(n.id) || M.drivers(n.id, p).length || M.drives(n.id, p).length));
-  const el = h("div", { cls: `gnode t-${n.type}` + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.amount === 0 ? " off" : ""), "data-node": n.id,
+  const out = M.outOf(n), lost = [...new Set(gr().cables.filter((c) => c.to === n.id && c.param && !M.params(n).includes(c.param)).map((c) => c.param))];
+  const fed = n.type !== "master" && M.soundIn(n.id).some(M.isNotes);
+  const el = h("div", { cls: `gnode t-${n.type}` + (fed ? " fed" : "") + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.amount === 0 ? " off" : ""), "data-node": n.id,
     onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
-    ...type.ins.map((port) => h("span", { cls: "gin" + (type.ins.length > 1 ? " " + port : ""), "data-port": port, title: type.ins.length > 1 ? "Input " + port.toUpperCase() : "Input" })),
+    ...type.ins.map((port) => h("span", { cls: "gin" + (type.ins.length > 1 ? " " + port : "") + (M.inOf(n) === "notes" ? " notes" : ""), "data-port": port, title: M.inOf(n) === "notes" ? "Notes in" : type.ins.length > 1 ? "Input " + port.toUpperCase() : "Input" })),
     h("div", { cls: "ghead" }, n.type === "bus" || n.type === "master" ? h("b", { cls: "gsigma", title: "Adds its inputs" }, "Σ") : null, h("span", { cls: "gname" }, M.label(n)),
       sub ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null),
     h("div", { cls: "gfoot" }, ...(type.acts ? [actBar(n)] : smbOf(n))),
-    shown.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p))) : null,
+    shown.length || lost.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p)),
+      ...lost.map((p) => h("span", { cls: "gparam broken", "data-node": n.id, "data-param": p, title: `${n.name} has no ${p}: right-click its cable to remove it` }, p))) : null,
     h("span", { cls: "gmeter", "data-g": n.id }, h("i")),
-    type.out ? h("span", { cls: `gout ${type.out}` + (nextOf(n.id) !== null ? " low" : ""), title: type.out === "sound" ? "Output: drag onto a node (a copy), a parameter (an envelope drives it) or empty space" : "Drag onto a parameter to drive it", onmousedown: (e) => wireDown(e, n) }) : null);
+    type.out ? h("span", { cls: `gout ${out}` + (nextOf(n.id) !== null ? " low" : ""), title: out === "notes" ? "Notes: drag onto an instrument (again: a layer) or empty space" : out === "sound" ? "Output: drag onto a node (a copy), a parameter (an envelope drives it) or empty space" : "Drag onto a parameter to drive it", onmousedown: (e) => wireDown(e, n) }) : null);
   el.style.setProperty("--c", colorOf(n)); // only tracks, buses and the Master show it
   return el;
 }
@@ -383,10 +386,10 @@ function drawCables() {
   }
   ends.forEach(({ c }, i) => {
     const from = M.node(c.from), to = M.node(c.to), shape = shapes[i];
-    const kind = !c.param ? (to.type === "envelope" ? "gkey" : "gwire") : "gctl" + (c.fromParam ? " link" : from.type === "envelope" ? " env" : "");
+    const kind = !c.param ? (M.isNotes(c) ? "gnote" : to.type === "envelope" ? "gkey" : "gwire") : "gctl" + (c.fromParam ? " link" : from.type === "envelope" ? " env" : "");
     const dim = !lit(c);
     const line = path(shape, null, { class: kind + (dim ? " dim" : "") + (c.mute ? " muted" : ""), "data-src": c.from, "stroke-width": 2.5 });
-    if (!dim && !c.mute && !c.param && to.type !== "envelope") path(shape, null, { class: "gpulse" });
+    if (!dim && !c.mute && !c.param && !M.isNotes(c) && to.type !== "envelope") path(shape, null, { class: "gpulse" });
     const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + c.fromParam : ""} → ${M.label(to)}${c.param ? " " + c.param : ""}${c.mute ? " (muted)" : ""} · right-click: more`,
       () => d("graph.disconnect", { cable: c.id }, "cable double-click"), (e) => cableMenu(e, c));
     h2.dataset.cable = c.id;
@@ -513,17 +516,18 @@ function paramChoice(n, ev, run) {
 function wireDown(e, n) {
   if (e.button !== 0) return;
   e.stopPropagation(); e.preventDefault(); closeMenus();
-  const control = M.TYPES[n.type].out === "control";
-  rubber(e, centre(e.currentTarget), control ? "gctl" : "gwire", (ev) => {
+  const out = M.outOf(n), control = out === "control", notes = out === "notes";
+  rubber(e, centre(e.currentTarget), control ? "gctl" : notes ? "gnote" : "gwire", (ev) => {
     const to = aimAt(ev, n.id, !control);
-    if (!to) return under(ev, "#gworld, #center") && !control ? { empty: true, say: "New node…" } : null;
+    if (!to) return under(ev, "#gworld, #center") && !control ? { empty: true, say: notes ? "New instrument…" : "New node…" } : null;
     const other = M.node(to.id);
+    if (to.pill && notes) return null;
     if (to.pill) return { ...to, say: `${control ? "Drive" : "Envelope → "} ${M.label(other)} ${to.param}` };
     if (control) return { ...to, say: `Drive a parameter of ${M.label(other)}` };
-    return M.TYPES[other.type].ins.length ? { ...to, say: M.soundOut(n.id).some((c) => c.to === other.id) || M.rowInto(n.id, other.id) ? "Remove this connection" : `${n.name} → ${M.label(other)}` } : null;
+    return M.fits(n, other) ? { ...to, say: M.soundOut(n.id).some((c) => c.to === other.id) || M.rowInto(n.id, other.id) ? "Remove this connection" : `${n.name} → ${M.label(other)}` } : null;
   }, (to, ev) => {
     if (!to) return;
-    if (to.empty) return addMenu(ev.clientX, ev.clientY, (id) => d("graph.connect", { from: n.id, to: id }, "wire drag"));
+    if (to.empty) return addMenu(ev.clientX, ev.clientY, notes ? null : (id) => d("graph.connect", { from: n.id, to: id }, "wire drag"), notes ? n.id : undefined);
     if (to.pill) return d(control ? "graph.connect" : "graph.listen", { from: n.id, to: to.id, param: to.param }, "wire drag");
     if (control) return paramChoice(M.node(to.id), ev, (param) => d("graph.connect", { from: n.id, to: to.id, param }, "wire drag"));
     d("graph.connect", { from: n.id, to: to.id, port: to.port }, "wire drag");
@@ -574,14 +578,17 @@ function canvasDown(e) {
 
 // ---------------- menus and commands ----------------
 const item = (label, run, on = false) => ({ label, on, run });
+const instruments = (pick) => M.INSTRUMENTS.map((p) => item(p, () => pick("instrument", p)));
 const addable = (pick, roots) => [...["gain", "pan", "mute", "polarity", "crossfader"].map((t) => item(M.TYPES[t].name, () => pick(t))),
   { label: "Plug-in", items: M.PLUGINS.map((p) => item(p, () => pick("plugin", p))) },
-  ...(roots ? ["envelope", "automation", "bus", "track"].map((t) => item(t === "track" ? "Audio track" : M.TYPES[t].name, () => pick(t))) : [])];
+  ...(roots ? [{ label: "Instrument", items: instruments(pick) }, ...["envelope", "automation", "bus", "track"].map((t) => item(t === "track" ? "Audio track" : M.TYPES[t].name, () => pick(t))),
+    item("Instrument track", () => pick("track", undefined, true))] : [])];
 const menu = (items, x, y) => { closeMenus(); openMenu = "dropdown"; popup(items.filter(Boolean), x, y, 0); };
 // A new node where the pointer is.
-function addMenu(x, y, then) {
+function addMenu(x, y, then, notes) { // notes: the node they come from
   const at = toWorld(x, y);
-  menu(addable((type, plugin) => { const r = d("graph.add", { type, plugin }, "add menu"); if (!r.node) return; G.pos[r.node] = at; then?.(r.node); render(); }, true), x, y);
+  const pick = (type, plugin, track) => { const r = d("graph.add", { type, plugin, notes: track, after: notes }, "add menu"); if (!r.node) return; G.pos[r.node] = at; then?.(r.node); render(); };
+  menu(notes ? instruments(pick) : addable(pick, true), x, y); // notes only go into an instrument
 }
 function nodeMenu(e, n) {
   e.preventDefault(); e.stopPropagation();
@@ -592,12 +599,14 @@ function nodeMenu(e, n) {
     isOpenable(n) ? item("Show every parameter", () => { if (!G.open.delete(n.id)) G.open.add(n.id); render(); }, G.open.has(n.id)) : null,
     stackBus(n) ? item("Amount…", () => typeParam(n, "amount")) : null,
     n.type === "bus" && stackOf(n.id).length ? item("Add the stack to the panel", () => pinMany(stackOf(n.id).map((x) => x.id + ":level"))) : null,
-    type.out === "sound" ? { label: "Add after", items: addable((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
+    M.outOf(n) === "sound" ? { label: "Add after", items: addable((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
+    M.outOf(n) === "notes" ? { label: M.mainOut(n.id) ? "Layer an instrument" : "Add an instrument", items: instruments((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
+    n.type === "instrument" ? { label: "Replace with", items: M.INSTRUMENTS.map((p) => item(p, run("graph.replace", { plugin: p }), p === n.plugin)) } : null,
     type.acts ? { label: "Add to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
     type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), (p) => ["dB", "%", "pan", "on"].includes(M.range(n, p)[2])) } : null,
     n.type === "automation" ? item("Edit the curve", () => openNode(n)) : null,
-    !isRoot(n) && type.out === "sound" ? item("Take out of the line", run("graph.extract")) : null,
-    n.type !== "master" && n.type !== "track" ? item("Remove", () => d("graph.remove", { nodes: [n.id] }, "node menu")) : null,
+    !isRoot(n) && type.out === "sound" && n.type !== "instrument" ? item("Take out of the line", run("graph.extract")) : null,
+    n.type !== "master" && n.type !== "track" && !(n.type === "instrument" && M.onLine(n)) ? item("Remove", () => d("graph.remove", { nodes: [n.id] }, "node menu")) : null,
   ], e.clientX, e.clientY);
 }
 function paramMenu(e, n, p) {
@@ -614,7 +623,7 @@ function cableMenu(e, c) {
   e.preventDefault(); e.stopPropagation();
   menu([
     c.param ? null : item(c.mute ? "Unmute" : "Mute", () => d("graph.cable_mute", { cable: c.id }, "cable menu")),
-    c.param ? null : { label: "Insert", items: addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu")) },
+    c.param || M.isNotes(c) ? null : { label: "Insert", items: addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu")) },
     item("Remove", () => d("graph.disconnect", { cable: c.id }, "cable menu")),
   ], e.clientX, e.clientY);
 }
@@ -849,7 +858,7 @@ drawMeters = function () {
     const bar = p === "level" && x.parentElement.querySelector(".glvl i");
     if (bar) bar.style.width = POS(Math.max(-90, v)) * 100 + "%";
   }
-  document.querySelectorAll("#gwires :is(.gwire, .gkey, .gctl):not(.rubber, .dim, .muted)").forEach((p) => {
+  document.querySelectorAll("#gwires :is(.gwire, .gnote, .gkey, .gctl):not(.rubber, .dim, .muted)").forEach((p) => {
     const v = live ? (p.classList.contains("gctl") ? M.envelope(+p.dataset.src) || 0 : levels.get(+p.dataset.src) || 0) : 0;
     p.classList.toggle("flow", v > 0.01);
     if (p.classList.contains("gwire")) p.style.stroke = v <= 0.01 ? "" : v > 1 ? "#ff4d4d" : `hsl(140 ${40 + 50 * v}% ${30 + 40 * v}%)`;

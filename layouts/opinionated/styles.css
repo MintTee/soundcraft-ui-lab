@@ -672,3 +672,15 @@ button { font: inherit; color: inherit; }
 .gnode.gstacked .gmeter { top: auto; bottom: 0; left: 4px; right: 4px; }
 .gslot { position: absolute; box-sizing: border-box; height: 18px; padding: 0 8px; font-size: 10px; line-height: 16px; color: #8b929e; background: #222428; border: 1px dashed #4b4f57; }
 .gnode.stacked > .gin { opacity: 0; }
+/* Notes: a beaded cable, square ports. */
+.gnote { fill: none; stroke: #d98cd0; stroke-width: 5.5px !important; stroke-linecap: round; stroke-dasharray: 0 9; opacity: .9; }
+.gnote.flow, .gnote.rubber { animation: gnotes .8s linear infinite; }
+@keyframes gnotes { to { stroke-dashoffset: -18; } }
+#gwires .gnote.dim { stroke: #777; opacity: .22; animation: none; }
+#gwires .gnote.muted { stroke: #999; opacity: .5; animation: none; }
+.gnode > .gout.notes, .gnode > .gin.notes { background: #d98cd0; border-color: #111; border-radius: 1px; }
+.gnode > .gin.notes { width: 8px; height: 8px; }
+.gworld > .gnode.fed.snapL::before { left: -7px; width: 7px; height: 4px; top: calc(50% - 2px); background: repeating-linear-gradient(90deg, #d98cd0 0 3px, transparent 3px 4px); }
+.gworld > .gnode.t-instrument { background: #362b3a; border-color: #8a6590; border-radius: 3px; }
+.t-instrument .gname::before { content: "♪"; color: #d98cd0; margin-right: 4px; }
+.gnode .gparam.broken { color: #ff8a80; border: 1px dashed #ff8a80; border-radius: 3px; padding: 0 4px; text-decoration: line-through; cursor: default; }

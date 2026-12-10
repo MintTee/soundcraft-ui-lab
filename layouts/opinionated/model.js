@@ -7,7 +7,9 @@ const Mixer = (() => {
   const S = Core.state, MAIN = "Out 1-2";
   const PLUGINS = { EQ7: { "Low gain": 0, "3 kHz gain": 0, "High gain": 0 }, Comp: { Threshold: -18, Ratio: 4, Makeup: 0 }, Gate: { Threshold: -40 },
     DeEsser: { Threshold: -24 }, Reverb: {}, Delay: {}, Saturator: { Drive: 6 }, Limiter: { Ceiling: -1 }, Amp: { Drive: 12 } };
-  const RANGES = { level: [-90, 12, "dB"], pan: [-1, 1, "pan"], position: [0, 100, "%"], amount: [0, 100, "%"], muted: [0, 1, "on"],
+  // Instruments turn notes into sound. Same-named knobs survive a replacement.
+  const INSTRUMENTS = { "Poly Synth": { Cutoff: 70, Resonance: 20, Glide: 0 }, "E-Piano": { Tone: 50, Tremolo: 30 }, Sampler: { Cutoff: 100, Pitch: 0 } };
+  const RANGES = { Cutoff: [0, 100, "%"], Resonance: [0, 100, "%"], Glide: [0, 100, "%"], Tone: [0, 100, "%"], Tremolo: [0, 100, "%"], Pitch: [-24, 24, ""], level: [-90, 12, "dB"], pan: [-1, 1, "pan"], position: [0, 100, "%"], amount: [0, 100, "%"], muted: [0, 1, "on"],
     attack: [1, 500, "ms"], release: [10, 2000, "ms"], quiet: [-90, 100, ""], loud: [-90, 100, ""], Threshold: [-60, 0, "dB"], Ratio: [1, 20, ":1"],
     Makeup: [0, 24, "dB"], "Low gain": [-12, 12, "dB"], "3 kHz gain": [-12, 12, "dB"], "High gain": [-12, 12, "dB"], Drive: [0, 24, "dB"], Ceiling: [-12, 0, "dB"] };
   // primary: the parameter shown on the node, and the one the Edit window automates.
@@ -19,12 +21,13 @@ const Mixer = (() => {
     pan: { name: "Pan", ins: ["in"], out: "sound", acts: true, params: { pan: 0 }, primary: "pan" },
     mute: { name: "Mute", ins: ["in"], out: "sound", acts: true, params: { muted: 0 }, primary: "muted" },
     polarity: { name: "Polarity", ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
+    instrument: { name: "Instrument", ins: ["in"], takes: "notes", out: "sound", acts: true, params: {}, primary: "amount" },
     plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
     crossfader: { name: "Crossfader", ins: ["a", "b"], out: "sound", acts: true, params: { position: 50 }, primary: "position" },
     envelope: { name: "Envelope", ins: ["in"], out: "control", acts: true, params: { attack: 10, release: 150, quiet: 0, loud: -12 } },
     automation: { name: "Automation", ins: [], out: "control", acts: true, params: {} },
   };
-  const INLINE = new Set(["gain", "pan", "mute", "polarity", "plugin"]); // what the Edit window can list on a track
+  const INLINE = new Set(["gain", "pan", "mute", "polarity", "plugin", "instrument"]); // what can sit in a track's line
 
   // ---------------- queries ----------------
   const g = () => S.session.graph;
@@ -32,6 +35,13 @@ const Mixer = (() => {
   const node = (id) => g().nodes.find((n) => n.id === id);
   const trackOf = (n) => (n && n.track !== undefined ? S.session.tracks.find((t) => t.id === n.track) : null);
   const rootOf = (trackId) => g().nodes.find((n) => n.track === trackId);
+  // Three kinds of signal: notes, sound and control. An instrument track sends notes.
+  const notesTrack = (t) => t?.kind === "Instrument" || t?.kind === "Midi";
+  const outOf = (n) => (n.type === "track" && notesTrack(trackOf(n)) ? "notes" : n.type === "master" ? "sound" : TYPES[n.type].out); // the Master feeds its own line
+  const inOf = (n) => (TYPES[n.type].ins.length ? TYPES[n.type].takes || "sound" : null);
+  const isNotes = (c) => !c.param && outOf(node(c.from)) === "notes";
+  const fits = (a, b) => !!outOf(a) && outOf(a) === inOf(b);
+  // soundIn and soundOut are what flows along a line: note cables too.
   const soundIn = (id) => g().cables.filter((c) => c.to === id && !c.param);
   const soundOut = (id) => g().cables.filter((c) => c.from === id && !c.param);
   const mainOut = (id) => soundOut(id).find((c) => !c.branch); // the line a track follows; the others are copies
@@ -63,6 +73,9 @@ const Mixer = (() => {
     }
     return { nodes, exit };
   }
+  // Where a track's sound starts: its instrument, or the track itself.
+  const head = (r) => (outOf(r) === "notes" ? line(r.id).nodes.find((n) => n.type === "instrument") : r);
+  const onLine = (n) => g().nodes.some((r) => TYPES[r.type].root && line(r.id).nodes.includes(n));
   const faderOf = (rootId) => [...line(rootId).nodes].reverse().find((n) => n.type === "gain");
   const faderTrack = (n) => g().nodes.find((r) => TYPES[r.type].root && faderOf(r.id) === n);
   // The track or bus a node belongs to: walk back up its first input.
@@ -126,7 +139,7 @@ const Mixer = (() => {
       let l;
       if (n.type === "track") l = source(trackOf(n));
       else if (n.type === "crossfader") { const k = value(n, "position", at) / 100 * act; l = port("a") * (1 - k) + port("b") * k; }
-      else l = port("in");
+      else l = port("in") * (n.type === "instrument" ? act : 1);
       if (n.type === "gain") l *= 10 ** (value(n, "level", at) * act / 40);
       if (n.type === "mute" && value(n, "muted", at) >= 0.5) l *= 1 - act;
       if (n.type === "bus" || n.type === "master") l *= 0.9;
@@ -146,7 +159,7 @@ const Mixer = (() => {
   // ---------------- building blocks ----------------
   function make(type, plugin, extra = {}) {
     const t = TYPES[type];
-    const n = { id: ++g().seq, type, plugin, name: plugin || t.name, amount: 100, params: { ...(type === "plugin" ? PLUGINS[plugin] : t.params) }, ...(type === "automation" ? { points: [] } : {}), ...extra };
+    const n = { id: ++g().seq, type, plugin, name: plugin || t.name, amount: 100, params: { ...(type === "plugin" ? PLUGINS[plugin] : type === "instrument" ? INSTRUMENTS[plugin] : t.params) }, ...(type === "automation" ? { points: [] } : {}), ...extra };
     g().nodes.push(n);
     return n;
   }
@@ -193,7 +206,7 @@ const Mixer = (() => {
   function block(id) {
     const [nid, param] = String(id).split(":"), n = node(+nid);
     if (!n) return null;
-    if (!param || param === TYPES[n.type].primary) return { id: n.id, type: n.type === "polarity" || !INLINE.has(n.type) ? "plugin" : n.type, plugin: n.type === "polarity" ? "Polarity" : n.plugin, name: n.name, bypass: n.amount === 0, value: INLINE.has(n.type) ? editValue(n) : n.params[TYPES[n.type].primary] ?? n.amount };
+    if (!param || param === TYPES[n.type].primary) return { id: n.id, type: ["polarity", "instrument"].includes(n.type) || !INLINE.has(n.type) ? "plugin" : n.type, plugin: n.type === "polarity" ? "Polarity" : n.plugin, name: n.name, bypass: n.amount === 0, value: INLINE.has(n.type) ? editValue(n) : n.params[TYPES[n.type].primary] ?? n.amount };
     const unit = range(n, param)[2];
     return { id: nid + ":" + param, type: unit === "pan" ? "pan" : unit === "%" ? "plugin" : "gain", name: `${n.name} ${param}`, value: param === "amount" ? n.amount : n.params[param] };
   }
@@ -202,7 +215,9 @@ const Mixer = (() => {
     const r = make(type, undefined, { track: t.id });
     if (type !== "master") {
       const f = make("gain", undefined, { params: { level: t.mixer.volume } });
-      cable(r.id, f.id);
+      let from = r;
+      if (notesTrack(t)) { from = make("instrument", Object.keys(INSTRUMENTS)[0]); cable(r.id, from.id); }
+      cable(from.id, f.id);
       if (to) cable(f.id, to.id);
     }
     return r;
@@ -220,17 +235,19 @@ const Mixer = (() => {
     for (const t of S.session.tracks) {
       const seen = g().shadow[t.id], r = rootOf(t.id);
       if (!seen || !r) continue;
+      const top = head(r);
+      if (!top) continue; // its notes go nowhere: no sound to change
       const fader = () => faderOf(r.id) || (insertAfter(make("gain"), line(r.id).nodes.at(-1) || r), faderOf(r.id));
       if (t.mixer.volume !== seen.volume) fader().params.level = t.mixer.volume;
       if (!!t.mixer.invert !== seen.invert) {
         const flips = line(r.id).nodes.filter((n) => n.type === "polarity");
         if (!t.mixer.invert) flips.forEach((n) => { extract(n); forget(n.id); });
         else if (flips.length) flips[0].amount = 100;
-        else insertAfter(make("polarity"), r);
+        else insertAfter(make("polarity"), top);
       }
       if (JSON.stringify(t.mixer.pan) !== seen.pan) {
         let p = line(r.id).nodes.find((n) => n.type === "pan");
-        if (!p) { p = make("pan"); insertAfter(p, r); }
+        if (!p) { p = make("pan"); insertAfter(p, top); }
         p.params.pan = t.mixer.pan[0];
       }
       if (t.mixer.output !== seen.output && r.type !== "master") {
@@ -246,13 +263,13 @@ const Mixer = (() => {
     }
   }
   function project() {
-    const autos = g().nodes.filter((n) => n.type === "automation").flatMap((a) => g().cables.filter((c) => c.from === a.id && c.param).map((c) => ({ a, n: node(c.to), param: c.param })));
+    const autos = g().nodes.filter((n) => n.type === "automation").flatMap((a) => g().cables.filter((c) => c.from === a.id && c.param).map((c) => ({ a, n: node(c.to), param: c.param }))).filter((x) => params(x.n).includes(x.param));
     g().shadow = {};
     for (const t of S.session.tracks) {
       const r = rootOf(t.id);
       if (!r) continue;
       const { nodes, exit } = line(r.id), fader = faderOf(r.id), at = nodes.indexOf(fader), to = exit && node(exit.to);
-      t.chain = nodes.filter((n) => n !== fader).map((n) => block(n.id));
+      t.chain = nodes.filter((n) => n !== fader && n.type !== "instrument").map((n) => block(n.id));
       t.mixer.faderBefore = at < 0 ? null : nodes[at + 1]?.id ?? null;
       t.mixer.volume = fader ? fader.params.level : 0;
       t.mixer.invert = nodes.some((n) => n.type === "polarity" && n.amount > 0);
@@ -281,6 +298,7 @@ const Mixer = (() => {
     for (const { t, blocks } of old) {
       let last = rootOf(t.id);
       const add = (n) => { cable(last.id, n.id); last = n; return n; };
+      if (notesTrack(t)) add(make("instrument", t.instrument || Object.keys(INSTRUMENTS)[0]));
       for (const b of blocks) {
         const n = add(make(b.type, b.plugin, { amount: b.bypass ? 0 : 100 }));
         if (b.type === "gain") n.params.level = b.value || 0;
@@ -338,7 +356,7 @@ const Mixer = (() => {
           cable(a.id, b.id, { param: p.param, fromParam: p.fromParam });
         });
       }
-      if (TYPES[a.type].out !== "sound" || !TYPES[b.type].ins.length) return fail("sound goes from an output to an input");
+      if (!fits(a, b)) return fail(outOf(a) === "notes" ? "notes go into an instrument" : inOf(b) === "notes" ? "an instrument takes notes, not sound" : "sound goes from an output to an input");
       const port = p.port || TYPES[b.type].ins.find((q) => !soundIn(b.id).some((c) => c.port === q)) || inPort(b);
       const had = soundOut(a.id).find((c) => c.to === b.id && c.port === port);
       if (had) return step("Disconnect", () => drop(had));
@@ -359,17 +377,19 @@ const Mixer = (() => {
       const before = structuredClone(g());
       snapshot(label);
       edit();
-      if (g().cables.some((c) => reaches(c.to, c.from))) { S.session.graph = before; S.undo.pop(); return fail("would feed back"); }
+      const loop = g().cables.some((c) => reaches(c.to, c.from));
+      if (loop || g().cables.some((c) => !c.param && !fits(node(c.from), node(c.to)))) { S.session.graph = before; S.undo.pop(); return fail(loop ? "would feed back" : "wrong kind of signal there"); }
       return {};
     }
     function add(p) {
       if (p.type === "track" || p.type === "bus") {
         return step("New " + p.type, () => {
-          const tracks = S.session.tracks, kind = p.type === "bus" ? "Aux" : "Audio";
+          const tracks = S.session.tracks, kind = p.type === "bus" ? "Aux" : p.notes ? "Instrument" : "Audio";
           const id = Math.max(...tracks.flatMap((t) => [t.id, ...t.clips.map((c) => c.id)])) + 1;
           let n = 1;
-          while (tracks.some((t) => t.name === `${TYPES[p.type].name} ${n}`)) n++;
-          const name = `${TYPES[p.type].name} ${n}`;
+          const base = p.notes ? "Inst" : TYPES[p.type].name;
+          while (tracks.some((t) => t.name === `${base} ${n}`)) n++;
+          const name = `${base} ${n}`;
           tracks.splice(tracks.findIndex((t) => t.kind === "Master"), 0, { id, name, kind, format: "Mono", color: [110, 130, 150], view: kind === "Aux" ? "volume" : "waveform", height: "Medium", clips: [],
             mixer: { volume: 0, pan: [0], mute: false, solo: false, input: kind === "Aux" ? name : "In 1", output: MAIN, automation: "Read", inserts: Array(5).fill(null), sends: Array(5).fill(null) } });
           return { node: newRoot(tracks.find((t) => t.id === id), exitFor(MAIN)).id };
@@ -378,18 +398,25 @@ const Mixer = (() => {
       if (!TYPES[p.type]) return fail("no such node type");
       // Optionally straight into a line: after a node, or into a cable.
       return step("Add Node", () => {
-        const n = make(p.type, p.plugin), fits = INLINE.has(n.type) || n.type === "crossfader", c = g().cables.find((x) => x.id === p.cable && !x.param);
-        if (fits && c) insertOn(n, c); else if (fits && node(p.after)) insertAfter(n, node(p.after));
+        const n = make(p.type, p.plugin), joins = INLINE.has(n.type) || n.type === "crossfader", c = g().cables.find((x) => x.id === p.cable && !x.param), after = node(p.after);
+        if (joins && c && !isNotes(c) && n.type !== "instrument") insertOn(n, c);
+        else if (n.type === "instrument" && after && outOf(after) === "notes") {
+          // Another instrument on the same notes is a layer: it goes where the track's sound goes.
+          const first = !mainOut(after.id), to = !first && line(after.id).exit;
+          cable(after.id, n.id, { branch: !first });
+          if (to) cable(n.id, to.to);
+        } else if (joins && after && n.type !== "instrument" && outOf(after) === "sound") insertAfter(n, after);
         return { node: n.id };
       });
     }
     function remove(p) {
       const list = several(p).filter((n) => n.type !== "master" && n.type !== "track");
       if (!list.length) return fail("tracks are removed in the Edit window");
+      if (list.some((n) => n.type === "instrument" && onLine(n))) return fail("a track keeps its instrument: replace or bypass it");
       return step("Remove Node", () => {
         for (const n of list) {
           if (n.type === "bus") S.session.tracks = S.session.tracks.filter((t) => t.id !== n.track);
-          extract(n);
+          if (n.type !== "instrument") extract(n);
           forget(n.id);
         }
         g().nodes.filter((n) => n.type === "automation" && !g().cables.some((c) => c.from === n.id)).forEach((n) => forget(n.id));
@@ -397,7 +424,7 @@ const Mixer = (() => {
     }
     function move(p) {
       const x = node(p.node), other = p.cable ? g().cables.find((c) => c.id === p.cable) : node(p.before ?? p.after);
-      if (!x || !INLINE.has(x.type) && x.type !== "crossfader" || !other || other === x) return fail("nothing to move");
+      if (!x || !INLINE.has(x.type) && x.type !== "crossfader" || x.type === "instrument" || !other || other === x) return fail("nothing to move");
       if (p.cable && (other.from === x.id || other.to === x.id || other.param)) return fail("already there");
       return guarded("Move Node", () => {
         extract(x);
@@ -409,6 +436,7 @@ const Mixer = (() => {
       const r = node(p.from), to = node(p.to);
       if (!r || !to || !TYPES[to.type].ins.length) return fail("nowhere to route");
       const { nodes, exit } = line(r.id), tail = nodes.at(-1) || r;
+      if (!fits(tail, to)) return fail("wrong kind of signal there");
       if (reaches(to.id, tail.id)) return fail("would feed back");
       return step("Route", () => { if (exit) { exit.to = to.id; exit.port = inPort(to); } else cable(tail.id, to.id, { port: inPort(to) }); });
     }
@@ -422,15 +450,25 @@ const Mixer = (() => {
     return {
       "graph.add": add,
       "graph.remove": remove,
-      "graph.extract": (p) => { const x = node(p.node); return x && !TYPES[x.type].root ? step("Take Out", () => { extract(x); }) : fail("a track stays on its line"); },
+      "graph.extract": (p) => { const x = node(p.node); return x && !TYPES[x.type].root && x.type !== "instrument" ? step("Take Out", () => { extract(x); }) : fail("a track stays on its line"); },
       "graph.move": move,
       "graph.route": route,
+      "graph.replace": (p) => {
+        const n = node(p.node);
+        if (n?.type !== "instrument" || !INSTRUMENTS[p.plugin]) return fail("not an instrument");
+        return step("Replace Instrument", () => {
+          n.params = Object.fromEntries(Object.entries(INSTRUMENTS[p.plugin]).map(([k, v]) => [k, n.params[k] ?? v]));
+          Object.assign(n, { plugin: p.plugin, name: p.plugin });
+          return { node: n.id };
+        });
+      },
       "graph.connect": connect,
       "graph.disconnect": (p) => { const c = g().cables.find((x) => x.id === p.cable); return c ? step("Disconnect", () => drop(c)) : fail("no such cable"); },
       // A sound onto a parameter: an envelope listens and drives it.
       "graph.listen": (p) => {
         const a = node(p.from), b = node(p.to);
-        if (!a || !b || TYPES[a.type].out !== "sound" || reaches(b.id, a.id)) return fail("would feed back");
+        if (!a || !b || outOf(a) !== "sound") return fail("only sound can be followed");
+        if (reaches(b.id, a.id)) return fail("would feed back");
         return step("Listen", () => {
           const env = make("envelope");
           cable(a.id, env.id, { branch: true });
@@ -489,8 +527,9 @@ const Mixer = (() => {
       "chain.duplicate": (p) => chain(p, "Duplicate Block", () => { const x = node(p.block), y = copy(x); insertAfter(y, x); return { block: y.id }; }),
       "chain.move": (p) => chain(p, "Move Block", (r, nodes, fader) => {
         const x = node(p.block), at = nodes.indexOf(fader), after = at < 0 ? null : nodes[at + 1];
-        const order = nodes.filter((n) => n !== x && n !== fader);
+        const first = nodes.filter((n) => n.type === "instrument"), order = nodes.filter((n) => n !== x && n !== fader && n.type !== "instrument");
         order.splice(p.to, 0, x);
+        order.unshift(...first);
         // The fader stays before the same block; if that block moved, before the one that followed it.
         if (fader) { const next = after === x ? nodes[at + 2] : after, i = next ? order.indexOf(next) : -1; order.splice(i < 0 ? order.length : i, 0, fader); }
         const exit = line(r.id).exit, mains = [r, ...nodes].slice(0, nodes.length).map((n) => mainOut(n.id)), seq = [r, ...order];
@@ -512,6 +551,6 @@ const Mixer = (() => {
     };
   });
 
-  return { PLUGINS: Object.keys(PLUGINS), TYPES, INLINE, build, node, trackOf, rootOf, soundIn, soundOut, mainOut, drivers, drives, range, params, label, muted, soloed,
+  return { outOf, inOf, isNotes, fits, onLine, INSTRUMENTS: Object.keys(INSTRUMENTS), PLUGINS: Object.keys(PLUGINS), TYPES, INLINE, build, node, trackOf, rootOf, soundIn, soundOut, mainOut, drivers, drives, range, params, label, muted, soloed,
     reaches, rowInto, line, faderOf, faderTrack, owner, value, levels, envelope, block, keyOf, automationOf };
 })();
