@@ -601,16 +601,18 @@ function laneDown(e, t, lane) {
           room = Core.roomFor(S.session.tracks.filter((t) => tracks.includes(t.id)), moving, edge, spot.side, to - from);
           insert = { at: edge, side: spot.side, tracks };
           by = room.pos - from;
-          note = !room.need ? "Room enough" : room.dir < 0 ? "← Push all before"
-            : spot.side === "start" ? "No room before the start: push all after →" : "Push all after →";
+          note = room.cut ? `← Push all before · ⚠ ${Core.minSecs(room.cut)} cut at the start${room.gone ? `, ${room.gone} clip${room.gone > 1 ? "s" : ""} removed` : ""}`
+            : !room.need ? "Room enough" : room.dir > 0 ? "Push all after →" : "← Push all before";
         } else note += " (Shift: make room)";
         note += " · ";
       }
       showInsert(insert, room, moving);
       showCovered(ok && !insert ? moving.map((id, i) => ({ track: dest[i].id, c: Core.findClip(id)[1] })) : [], by, moving);
       els.forEach((el) => { el.style.transform = `translate(${by / S.view.samplesPerPx}px, ${dy}px)`; el.classList.toggle("bad", !ok); });
+      els.forEach((el, i) => trimView(el, Core.findClip(moving[i])[1].start + by));
       lane.style.cursor = "grabbing";
-      showPos(ev, note + posText(from + by));
+      showPos(ev, note + posText(Math.max(0, from + by)));
+      $("#postag").classList.toggle("warn", !!room?.cut);
     } else {
       const lo = Math.min(row0, row), hi = Math.max(row0, row);
       const a1 = snap(Math.min(at0, at)), b1 = snap(Math.max(at0, at));
@@ -624,7 +626,7 @@ function laneDown(e, t, lane) {
     dragging = false;
     pan.stop();
     scroller.classList.remove("moving");
-    els.forEach((el) => { el.style.transform = ""; el.classList.remove("bad"); });
+    els.forEach((el) => { el.style.transform = ""; el.style.clipPath = ""; el.classList.remove("bad"); });
     showInsert(null);
     showCovered([]);
     if (!commit) {
@@ -643,7 +645,8 @@ function laneDown(e, t, lane) {
       const r = insert ? d("edit.insert_clips", { clips: moving, ...insert, ...dest }, "timeline, Shift on a clip end")
         : d("edit.move_clips", { clips: moving, by, ...dest }, "timeline");
       if (r.ok === false) return render();
-      const spans = moving.map((id) => Core.findClip(id));
+      const spans = moving.map((id) => Core.findClip(id)).filter(Boolean); // a cut can remove one
+      if (!spans.length) return;
       selectRange([...new Set(spans.map(([ct]) => ct.id))], Math.min(...spans.map(([, c]) => c.start)), Math.max(...spans.map(([, c]) => c.start + c.length)), "timeline");
     } else {
       const sel = S.edit.selection;
@@ -658,19 +661,23 @@ function laneDown(e, t, lane) {
   };
   addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true); addEventListener("keyup", key, true);
 }
+// Hide the part of a previewed clip that a cut would remove (lanes do not clip while moving).
+const trimView = (el, start) => { const over = Math.max(0, sx(0), 0) - sx(start); el.style.clipPath = over > 0 ? `inset(0 0 0 ${over}px)` : ""; };
 // The insert bar on each pushed track, with the clips on that side stepping aside.
 function showInsert(ins, room, moving) {
-  document.querySelectorAll(".insert-bar").forEach((x) => x.remove());
-  document.querySelectorAll("#tracks-scroll .clip.pushed").forEach((el) => { el.classList.remove("pushed"); el.style.transform = ""; });
+  document.querySelectorAll(".insert-bar, .cut-bar").forEach((x) => x.remove());
+  document.querySelectorAll("#tracks-scroll .clip.pushed").forEach((el) => { el.classList.remove("pushed"); el.style.transform = ""; el.style.clipPath = ""; });
   if (!ins) return;
   for (const id of ins.tracks) {
     const lane = document.querySelector(`#tracks-scroll .track[data-track="${id}"] .lane`);
     if (!lane) continue;
     lane.append(h("div", { cls: "insert-bar", style: { left: sx(ins.at) + "px" } }));
+    if (room.cut) lane.append(h("div", { cls: "cut-bar", title: "Cut off here", style: { left: sx(0) + "px" } }));
     for (const c of S.session.tracks.find((t) => t.id === id).clips) {
       if (!room.need || moving.includes(c.id) || (room.dir > 0 ? c.start < ins.at : c.start >= ins.at)) continue;
       const el = lane.querySelector(`.clip[data-clip="${c.id}"]`);
       el.classList.add("pushed"); el.style.transform = `translateX(${room.dir * room.need / S.view.samplesPerPx}px)`;
+      trimView(el, c.start + room.dir * room.need);
     }
   }
 }

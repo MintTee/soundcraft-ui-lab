@@ -71,7 +71,8 @@ const Core = (() => {
   }
 
   // Where a block of `len` lands next to `at`, and how far the clips on that side must move.
-  // Before a start, earlier clips go left; if they would pass zero, the later ones go right.
+  // Before a start, earlier clips go left. What passes zero is cut off: `cut` is the longest
+  // piece lost and `gone` the number of clips lost whole.
   function roomFor(tracks, moving, at, side, len) {
     const others = tracks.flatMap((t) => t.clips.filter((c) => !moving.includes(c.id)));
     const next = Math.min(Infinity, ...others.filter((c) => c.start + c.length > at).map((c) => Math.max(at, c.start)));
@@ -79,8 +80,23 @@ const Core = (() => {
     const before = others.filter((c) => c.start < at);
     const prevEnd = Math.max(0, ...before.map((c) => Math.min(at, c.start + c.length)));
     const pos = at - len, need = Math.max(0, prevEnd - pos);
-    if (pos >= 0 && Math.min(Infinity, ...before.map((c) => c.start)) >= need) return { pos, dir: -1, need };
-    return { pos: prevEnd, dir: 1, need: Math.max(0, prevEnd + len - at) };
+    const cut = Math.max(0, -pos, ...before.map((c) => need - c.start));
+    // A clip straddling `at` is split there first, so only its left part moves.
+    const gone = before.filter((c) => Math.min(at, c.start + c.length) <= need).length;
+    return { pos, dir: -1, need, cut, gone };
+  }
+  // Trim off what lies before the session start; false when nothing of the clip is left.
+  function cutAtZero(c) {
+    const cut = -c.start;
+    if (cut <= 0) return true;
+    if (cut >= c.length) return false;
+    c.start = 0; c.length -= cut;
+    if (c.offset !== undefined) c.offset += cut;
+    if (c.notes) {
+      const tk = Math.round(cut / samplesPerBeat() * 960);
+      c.notes = c.notes.filter((n) => n[1] >= tk).map((n) => [n[0], n[1] - tk, ...n.slice(2)]);
+    }
+    return true;
   }
   // Cut the clip that straddles `at` in two.
   function splitAt(t, at) {
@@ -171,6 +187,7 @@ const Core = (() => {
         }
       }
       for (const [, c, to] of dest) { c.start += room.pos - from; to.clips.push(c); to.clips.sort((a, b) => a.start - b.start); }
+      if (room.cut) for (const t of push) t.clips = t.clips.filter(cutAtZero);
       return { clips: p.clips, at: room.pos, side: p.side, pushed: room.dir * room.need };
     },
     // {ranges: [{track, start, end}], ripple?}: delete what is in each range; ripple closes the gap.

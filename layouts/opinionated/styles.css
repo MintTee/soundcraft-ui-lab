@@ -385,5 +385,8 @@ button { font: inherit; color: inherit; }
 /* Insert on a joint. */
 .insert-bar { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #ffd27f; box-shadow: 0 0 6px #ffd27f; z-index: 12; pointer-events: none; }
 .clip.pushed { transition: transform .12s; }
+/* The session start, when a push will cut clips off there. */
+.cut-bar { position: absolute; top: 0; bottom: 0; width: 10px; background: repeating-linear-gradient(45deg, #e05050 0 3px, #0000 3px 6px); border-left: 3px solid #e05050; z-index: 12; pointer-events: none; }
+#postag.warn { border-color: #e05050; color: #ff9c9c; }
 /* What a plain drop overwrites: above the dragged clip, so it shows through it. */
 .covered { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, #e0505099 0 4px, #0000 4px 9px); border-inline: 1px solid #e05050; z-index: 11; pointer-events: none; }
