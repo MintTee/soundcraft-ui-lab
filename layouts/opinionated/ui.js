@@ -875,8 +875,7 @@ function renderBottom() {
     const b = (label, id, p) => tbtn(label, id, p, false, "", id);
     tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click empty: add (none selected) · Shift-drag: select · double-click: delete`),
       b("Reverse Notes", "midi.reverse"), b("Invert Pitches", "midi.invert"), b("Double Length", "midi.double_length"), b("Halve Length", "midi.halve_length"),
-      b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration"),
-      h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")];
+      b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration")];
     content = rollBox();
   } else if (V.bottom === "memory") {
     tools = [h("b", {}, "MEMORY LOCATIONS"), h("span", { cls: "info" }, ""), tbtn("+ New", "markers.add")];
@@ -902,7 +901,9 @@ function renderBottom() {
       ...S.undo.map((u, i) => h("tr", { cls: i === S.undo.length - 1 ? "cur" : "" }, h("td", {}, String(i + 1)), h("td", {}, u.label))),
       ...[...S.redo].reverse().map((u) => h("tr", { cls: "undone" }, h("td", {}, "–"), h("td", {}, u.label))));
   }
-  el.replaceChildren(h("div", { cls: "doctab" }, title), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
+  const view = V.bottom === "midi" ? [nameToggles("notes", "Notes"), nameToggles("keys", "Keys"),
+    h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")] : [];
+  el.replaceChildren(h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title), h("div", { cls: "mtools viewtools" }, ...view)), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
 }
 // ---- Curves without a tool: clip gain lines and automation lanes ----
@@ -1027,7 +1028,19 @@ const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane
 // fills up to its velocity; drag that edge. Ctrl-drag any note up/down works at any height.
 // Both move all selected notes by the same amount, 1 per pixel. The lane is closed by
 // default (V or its button): drag across it to paint; Shift: a ramp.
-const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null, velLane: false, tip: null };
+const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null, velLane: false, tip: null, names: { notes: { abc: true, sol: false }, keys: { abc: true, sol: false } } };
+// Note names: letters, solfège or both, chosen apart for the notes and the keyboard.
+const ABC = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const SOL = ["Do", "Do♯", "Ré", "Ré♯", "Mi", "Fa", "Fa♯", "Sol", "Sol♯", "La", "La♯", "Si"];
+const pitchName = (p, on, octave = true) => [on.abc && ABC[p % 12] + (octave ? Math.floor(p / 12) - 2 : ""), on.sol && SOL[p % 12] + (!on.abc && octave ? Math.floor(p / 12) - 2 : "")].filter(Boolean).join(" ");
+function setNames(where, on) { Object.assign(MX.names[where], on); renderBottom(); }
+// N cycles off → letters → solfège → both (Shift+N: the keyboard).
+function cycleNames(where) { const n = MX.names[where], i = (+n.abc + 2 * +n.sol + 1) % 4; setNames(where, { abc: !!(i & 1), sol: !!(i & 2) }); }
+function nameToggles(where, label) {
+  const b = (key, text) => h("button", { cls: "tbtn" + (MX.names[where][key] ? " on" : ""), title: `${text} names on the ${label.toLowerCase()} (${where === "keys" ? "Shift+N" : "N"} cycles)`,
+    onclick: () => setNames(where, { [key]: !MX.names[where][key] }) }, text);
+  return h("span", { cls: "names" }, label, b("abc", "C D E"), b("sol", "Do Ré Mi"));
+}
 const KB = 50, VEL_H = 70, RUL = 16, VEL_TALL = 16;
 const laneH = () => (MX.velLane ? VEL_H : 0);
 const velEdge = (p, vel) => py(p) + 1 + (MX.zy - 2) * (1 - vel / 127);
@@ -1089,7 +1102,8 @@ function drawRoll() {
     const y = py(p), black = [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
     g.fillStyle = black ? "#222" : "#2a2a2a"; g.fillRect(KB, y, W - KB, MX.zy);
     g.fillStyle = black ? "#111" : "#eee"; g.fillRect(0, y + 0.5, KB - 2, MX.zy - 1);
-    if (p % 12 === 0 && MX.zy >= 8) { g.fillStyle = "#111"; g.font = "9px sans-serif"; g.fillText(`C${p / 12 - 2}`, KB - 18, y + MX.zy - 2); }
+    const name = pitchName(p, MX.names.keys) || (p % 12 === 0 ? `C${p / 12 - 2}` : "");
+    if (name && MX.zy >= 9) { g.fillStyle = black ? "#ddd" : "#111"; g.font = "9px sans-serif"; g.textAlign = "right"; g.fillText(name, KB - 4, y + MX.zy / 2 + 3, KB - 5); g.textAlign = "left"; }
   }
   const step = gridT() * Math.max(1, 2 ** Math.ceil(Math.log2(6 / (gridT() * MX.zx))));
   for (let q = Math.floor(MX.scroll / step) * step; tx(q) < W; q += step) { if (tx(q) < KB) continue; g.fillStyle = q % 3840 ? "#333" : "#555"; g.fillRect(tx(q), 0, 1, rollH); }
@@ -1112,6 +1126,7 @@ function drawRoll() {
         g.fillStyle = sel ? "#fff" : "#ffffffb0"; g.fillRect(nx, edge - 1, nw, 2);
       } else { g.fillStyle = shade(vel); g.fillRect(nx, ny, nw, nh); }
       if (sel) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.strokeRect(nx + 0.75, ny + 0.75, Math.max(1, nw - 1.5), nh - 1.5); }
+      if (nh >= 8) noteLabel(g, p, nx, ny, nw, nh);
     }
     if (!MX.velLane) return;
     g.fillStyle = sel ? "#fff" : col;
@@ -1127,6 +1142,14 @@ function drawRoll() {
   }
   box.closest(".rollwrap").querySelectorAll(".minimap").forEach((x) => x.paint());
   if (MX.box) { const [a, b, x2, y2] = MX.box; g.strokeStyle = "#8cc4ff"; g.fillStyle = "#8cc4ff22"; g.fillRect(a, b, x2 - a, y2 - b); g.strokeRect(a + 0.5, b + 0.5, x2 - a, y2 - b); }
+}
+// A note's name inside it: the octave goes first when the note is too short, then the text.
+function noteLabel(g, p, x, y, w, ht) {
+  g.font = `${Math.min(11, ht)}px sans-serif`;
+  const text = [pitchName(p, MX.names.notes), pitchName(p, MX.names.notes, false)].find((s) => s && g.measureText(s).width <= w - 4);
+  if (!text) return;
+  g.lineWidth = 2.5; g.strokeStyle = "#000b"; g.strokeText(text, x + 2, y + ht / 2 + 3.5);
+  g.fillStyle = "#fff"; g.fillText(text, x + 2, y + ht / 2 + 3.5);
 }
 // Bars along the top of the roll (counted from the clip start).
 function drawRollRuler(g, W) {
@@ -1335,6 +1358,7 @@ function rollKey(e) {
   const [, c] = pc, ctrl = e.ctrlKey || e.metaKey, notes = c.notes.map((n) => [...n]), sel = [...MX.sel].sort((a, b) => a - b);
   const span = () => { const s = sel.map((i) => notes[i]); return [Math.min(...s.map((n) => n[1])), Math.max(...s.map((n) => n[1] + n[2]))]; };
   if (!ctrl && !e.altKey && e.key.toLowerCase() === "v") toggleVelLane();
+  else if (!ctrl && !e.altKey && e.key.toLowerCase() === "n") cycleNames(e.shiftKey ? "keys" : "notes");
   else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const keep = notes.filter((_, i) => !MX.sel.has(i)); commitNotes(c, keep, keep.map(() => false), "Delete Notes"); }
   else if (ctrl && e.key === "a") { MX.sel = new Set(notes.map((_, i) => i)); drawRoll(); }
   else if (ctrl && e.key === "c" && sel.length) { const [a] = span(); MX.clipboard = sel.map((i) => [notes[i][0], notes[i][1] - a, notes[i][2], notes[i][3]]); }
