@@ -241,6 +241,9 @@ function renderEdit() {
   mmTime = minimap(false, timeMap, "Arrangement: drag the box to scroll, its edges to zoom, wheel to zoom");
   mmTracks = minimap(true, trackMap, "Tracks: drag the box to scroll, its edges to resize all tracks, wheel to resize");
   el.replaceChildren(rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), mmTime), mmTracks);
+  // Alt held: scrub, whatever is under the pointer (clip, trim edge, gain line, curve).
+  // Capture phase, so no other gesture sees the press. Track headers keep their own.
+  tracks.addEventListener("mousedown", (e) => { if (e.button === 0 && e.altKey && e.clientX >= $(".ruler-lanes").getBoundingClientRect().left) scrub(e, "Alt-drag on tracks"); }, true);
   tracks.scrollTop = V.scrollY || 0;
   tracks.onscroll = () => { V.scrollY = tracks.scrollTop; mmTracks.paint(); };
   el.onwheel = (e) => {
@@ -398,7 +401,6 @@ function drawSelection() {
 S.edit.tool = "Pointer"; // the only tool left: no tool buttons, the gestures do the rest
 function laneDown(e, t, lane) {
   if (e.button !== 0) return;
-  if (e.altKey && !e.target.closest(".clip")) return scrub(e, "Alt-drag on a track");
   e.preventDefault();
   V.trackFocus = false; MX.focus = false;
   const j = jointAt(e, t, lane);
@@ -891,7 +893,7 @@ function renderBottom() {
   if (V.bottom === "midi") {
     const [t, c] = midiClip() || [midiTrack(), null];
     const b = (label, id, p) => tbtn(label, id, p, false, "", id);
-    tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click empty: add (none selected) · Shift-drag: select · double-click: delete`),
+    tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click: playhead · double-click: add / delete · drag: select · Alt-drag: scrub · Space: play clip`),
       b("Reverse Notes", "midi.reverse"), b("Invert Pitches", "midi.invert"), b("Double Length", "midi.double_length"), b("Halve Length", "midi.halve_length"),
       b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration")];
     content = rollBox();
@@ -920,7 +922,8 @@ function renderBottom() {
       ...[...S.redo].reverse().map((u) => h("tr", { cls: "undone" }, h("td", {}, "–"), h("td", {}, u.label))));
   }
   const view = V.bottom === "midi" ? [nameToggles("notes", "Notes"), nameToggles("keys", "Keys"),
-    h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")] : [];
+    h("button", { cls: "tbtn", title: "Play or stop this clip only (Space in the editor)", onclick: togglePlayClip }, S.transport.playing && MX.solo !== null ? "■ Stop" : "▶ This clip"),
+h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")] : [];
   el.replaceChildren(h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title), h("div", { cls: "mtools viewtools" }, ...view)), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
 }
@@ -979,7 +982,7 @@ function makeCurve(o) {
     }
     if (hh.type === "point") {
       const i = hh.i;
-      if (e.detail === 2 || e.altKey) return o.commit(pts.filter((_, j) => j !== i), "Delete Point");
+      if (e.detail === 2) return o.commit(pts.filter((_, j) => j !== i), "Delete Point");
       return follow(e, (dx, dy) => {
         live = pts.map((p) => ({ ...p }));
         const lo = i ? pts[i - 1].t + 1 : o.t0, hi = i < pts.length - 1 ? pts[i + 1].t - 1 : o.t1;
@@ -1046,7 +1049,7 @@ const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane
 // fills up to its velocity; drag that edge. Ctrl-drag any note up/down works at any height.
 // Both move all selected notes by the same amount, 1 per pixel. The lane is closed by
 // default (V or its button): drag across it to paint; Shift: a ramp.
-const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null, velLane: false, tip: null, names: { notes: { abc: true, sol: false }, keys: { abc: true, sol: false } } };
+const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null, velLane: false, tip: null, solo: null, names: { notes: { abc: true, sol: false }, keys: { abc: true, sol: false } } };
 // Note names: letters, solfège or both, chosen apart for the notes and the keyboard.
 const ABC = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 const SOL = ["Do", "Do♯", "Ré", "Ré♯", "Mi", "Fa", "Fa♯", "Sol", "Sol♯", "La", "La♯", "Si"];
@@ -1157,6 +1160,8 @@ function drawRoll() {
     if (x >= KB) { g.fillRect(x, rollH + VEL_H - vh, 2, vh); g.beginPath(); g.arc(x + 1, rollH + VEL_H - vh, 2.5, 0, 7); g.fill(); }
   });
   drawRollRuler(g, W);
+  const head = toTick(c, S.transport.playhead);
+  if (head >= 0 && head <= lenT && tx(head) >= KB) { g.fillStyle = "#ffd75e"; g.fillRect(Math.round(tx(head)), 0, 1, H); }
   if (MX.tip) {
     const [x, y, text] = MX.tip;
     g.font = "11px sans-serif";
@@ -1268,6 +1273,7 @@ function rollDown(e) {
   if (!pc) { const t = midiTrack(), bar = Core.samplesPerBar(); return t && newMidiClip(t.id, Math.floor(S.transport.playhead / bar) * bar, null, "midi editor"); }
   const [, c] = pc, cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, rollH = cv.height - laneH();
   const notes = c.notes.map((n) => [...n]), redraw = () => drawRoll();
+  if (e.altKey && !e.shiftKey && x >= KB) return rollScrub(e, c, r); // Shift+Alt copies notes
   if (y < RUL) { // the ruler: drag up/down zooms time, sideways scrolls, double-click fits the clip
     if (e.detail === 2) { MX.scroll = 0; MX.zx = (cv.width - KB) / Math.max(960, c.length / Core.samplesPerBeat() * 960); return redraw(); }
     const zx0 = MX.zx, t0 = xt(x);
@@ -1283,10 +1289,10 @@ function rollDown(e) {
   if (hit >= 0 && (e.ctrlKey || e.metaKey || (!dbl && !e.shiftKey && !e.altKey && onVelEdge(notes[hit], y) && !onTrim(notes[hit])))) return velDrag(e, c, notes, hit, x, y);
   if (hit >= 0 && dbl) return commitNotes(c, notes.filter((_, i) => i !== hit), notes.filter((_, i) => i !== hit).map(() => false), "Delete Note");
   if (hit >= 0) {
-    if (e.shiftKey) { MX.sel.has(hit) ? MX.sel.delete(hit) : MX.sel.add(hit); return redraw(); }
+    if (e.shiftKey && !e.altKey) { MX.sel.has(hit) ? MX.sel.delete(hit) : MX.sel.add(hit); return redraw(); }
     if (!MX.sel.has(hit)) MX.sel = new Set([hit]);
     const [, st, len] = notes[hit], mode = tx(st + len) - x <= 5 && tx(st + len) - tx(st) > 10 ? "end" : x - tx(st) <= 5 && tx(st + len) - tx(st) > 10 ? "start" : "move";
-    const sel = [...MX.sel], copy = e.altKey && mode === "move", minLen = Math.max(15, gridT() / 4);
+    const sel = [...MX.sel], copy = e.altKey && e.shiftKey && mode === "move", minLen = Math.max(15, gridT() / 4);
     redraw();
     return follow(e, (dx, dy) => {
       const dt = dx / MX.zx, out = notes.map((n) => [...n]);
@@ -1301,12 +1307,13 @@ function rollDown(e) {
       redraw();
     }, (ok, moved) => {
       const live = MX.live; MX.live = null;
-      if (!ok || !moved) { if (!ok) MX.sel = new Set(sel); return redraw(); }
+      if (!ok) { MX.sel = new Set(sel); return redraw(); }
+      if (!moved) return rollLocate(c, x);
       if (mode !== "move") MX.lastLen = live[hit][2];
       commitNotes(c, live, live.map((_, i) => MX.sel.has(i)), copy ? "Copy Notes" : mode === "move" ? "Move Notes" : "Trim Notes");
     });
   }
-  if (e.shiftKey || MX.sel.size) { // selection box; a plain click deselects
+  if (!dbl) { // drag: selection box; click: deselect and put the playhead there
     const keep = e.shiftKey ? new Set(MX.sel) : new Set();
     return follow(e, (dx, dy) => {
       const a = Math.min(x, x + dx), b = Math.min(y, y + dy), x2 = Math.max(x, x + dx), y2 = Math.max(y, y + dy);
@@ -1314,9 +1321,9 @@ function rollDown(e) {
       MX.sel = new Set(keep);
       notes.forEach(([p, st, len], i) => { if (tx(st + len) >= a && tx(st) <= x2 && py(p) + MX.zy >= b && py(p) <= y2) MX.sel.add(i); });
       redraw();
-    }, (ok, moved) => { MX.box = null; if (!moved || !ok) MX.sel = keep; redraw(); });
+    }, (ok, moved) => { MX.box = null; if (!moved || !ok) MX.sel = keep; if (ok && !moved && !e.shiftKey) return rollLocate(c, x); redraw(); });
   }
-  // Nothing selected: add a note here; dragging right draws its length.
+  // Double-click: add a note here; keep dragging right to draw its length.
   const st = Math.max(0, floorT(xt(x))), p = Math.min(127, Math.max(0, yp(y)));
   MX.live = [...notes, [p, st, MX.lastLen, 100]];
   redraw();
@@ -1326,6 +1333,61 @@ function rollDown(e) {
     if (moved) MX.lastLen = live[live.length - 1][2];
     commitNotes(c, live, live.map(() => false), "Add Note");
   });
+}
+// ---- Playhead and sound in the MIDI Editor ----
+// A bare synth so this clip can be heard: a mock of the real engine, nothing more.
+let AC = null, voices = [];
+function blip(p, vel, after, dur) {
+  AC ||= new AudioContext();
+  const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime + after, end = t + Math.max(0.05, dur), vol = 0.12 * vel / 127;
+  o.type = "triangle"; o.frequency.value = 440 * 2 ** ((p - 69) / 12);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.01); g.gain.setValueAtTime(vol, end - 0.02); g.gain.linearRampToValueAtTime(0, end);
+  o.connect(g).connect(AC.destination);
+  o.onended = () => { voices = voices.filter((v) => v !== o); };
+  o.start(t); o.stop(end); voices.push(o);
+}
+function hush() { voices.forEach((o) => o.stop()); voices = []; }
+const toSample = (c, tick) => Math.round(c.start + tick * Core.samplesPerBeat() / 960);
+const toTick = (c, sample) => (sample - c.start) / Core.samplesPerBeat() * 960;
+function schedule(c, from) {
+  hush();
+  const sec = 60 / (S.session.bpm * 960), len = clipTicks(c);
+  for (const [p, st, ln, vel] of c.notes) {
+    const a = Math.max(st, from), b = Math.min(st + ln, len);
+    if (b > a) blip(p, vel, (a - from) * sec, (b - a) * sec);
+  }
+  AC?.resume();
+}
+// Play this clip only, from the playhead (from its start when the playhead is outside it).
+function playClip() {
+  const pc = midiClip();
+  if (!pc) return;
+  const c = pc[1];
+  let t = toTick(c, S.transport.playhead);
+  if (t < 0 || t >= clipTicks(c) - 1) { t = 0; d("transport.locate", { at: c.start }, "midi editor"); }
+  schedule(c, t);
+  MX.solo = c.id;
+  d("transport.play", {}, "midi editor (this clip only)");
+}
+const togglePlayClip = () => (S.transport.playing ? d("transport.stop", {}, "midi editor") : playClip());
+function endSolo() { MX.solo = null; hush(); }
+function rollLocate(c, x) {
+  const t = Math.max(0, snapT(xt(x)));
+  d("transport.locate", { at: toSample(c, t) }, "midi editor");
+  if (MX.solo !== null) schedule(c, t);
+}
+// Alt-drag: the playhead follows the pointer; notes sound as it crosses them.
+function rollScrub(e, c, r) {
+  if (S.transport.playing) d("transport.stop", {}, "midi editor");
+  let under = new Set();
+  const to = (ev) => {
+    const t = Math.max(0, xt(Math.max(KB, ev.clientX - r.left))), now = new Set();
+    c.notes.forEach(([p, st, ln, vel], i) => { if (t >= st && t < st + ln) { now.add(i); if (!under.has(i)) blip(p, vel, 0, 0.18); } });
+    under = now; AC?.resume();
+    S.transport.playhead = toSample(c, t); tick();
+  };
+  to(e);
+  follow(e, (dx, dy, ev) => to(ev), () => d("transport.locate", { at: S.transport.playhead }, "scrub (MIDI editor)"));
 }
 // Drag a note's velocity: the selected notes move together (the note alone if not selected).
 function velDrag(e, c, notes, hit, x, y) {
@@ -1389,7 +1451,8 @@ function rollKey(e) {
   if (!MX.focus || V.bottom !== "midi" || !pc) return false;
   const [, c] = pc, ctrl = e.ctrlKey || e.metaKey, notes = c.notes.map((n) => [...n]), sel = [...MX.sel].sort((a, b) => a - b);
   const span = () => { const s = sel.map((i) => notes[i]); return [Math.min(...s.map((n) => n[1])), Math.max(...s.map((n) => n[1] + n[2]))]; };
-  if (!ctrl && !e.altKey && e.key.toLowerCase() === "v") toggleVelLane();
+  if (!ctrl && !e.altKey && e.key === " ") togglePlayClip();
+  else if (!ctrl && !e.altKey && e.key.toLowerCase() === "v") toggleVelLane();
   else if (!ctrl && !e.altKey && e.key.toLowerCase() === "n") cycleNames(e.shiftKey ? "keys" : "notes");
   else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const keep = notes.filter((_, i) => !MX.sel.has(i)); commitNotes(c, keep, keep.map(() => false), "Delete Notes"); }
   else if (ctrl && e.key === "a") { MX.sel = new Set(notes.map((_, i) => i)); drawRoll(); }
@@ -1535,9 +1598,15 @@ function tick() {
   const x = sx(S.transport.playhead) + "px";
   document.querySelectorAll(".playhead").forEach((p) => { p.style.left = x; p.style.display = ""; });
   $("#ph-arrow") && ($("#ph-arrow").style.left = x);
+  if (MX.solo !== null) { // clip-only playback ends with the clip
+    const pc = midiClip();
+    if (!pc || pc[1].id !== MX.solo || S.transport.playhead >= pc[1].start + pc[1].length) { endSolo(); return d("transport.stop", {}, "midi editor"); }
+  }
+  if (V.bottom === "midi" && $("#roll")) drawRoll();
 }
 Core.on((kind) => {
   if (kind === "tick") return tick();
+  if (MX.solo !== null && !S.transport.playing) endSolo();
   const search = document.activeElement?.classList.contains("search");
   render();
   if (search) { const s = $(".search"); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }

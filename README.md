@@ -11,7 +11,8 @@ something you like, and compare the results side by side.
 
 ## What this is, and is not
 
-- **UI and UX only.** No audio, no engine, no real features. `core.js` is a small fake model so
+- **UI and UX only.** No engine, no real features, and no audio beyond a bare synth that lets you
+  hear a MIDI clip. `core.js` is a small fake model so
   that clicks, drags and undo behave believably.
 - **Not the official SoundCraft interface.** An idea here is a proposal. Nothing lands in
   SoundCraft unless it goes through that project.
