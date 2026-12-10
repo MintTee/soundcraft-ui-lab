@@ -135,10 +135,19 @@ button { font: inherit; color: inherit; }
 .marker::before { content: ""; display: inline-block; width: 8px; height: 12px; background: #f0c419; margin-right: 3px; vertical-align: -2px; clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); }
 .ph-arrow { position: absolute; top: 0; width: 14px; height: 14px; margin-left: -7px; background: var(--playhead); clip-path: polygon(30% 0, 70% 0, 70% 45%, 100% 45%, 50% 100%, 0 45%, 30% 45%); pointer-events: none; }
 .tracks-scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; position: relative; }
-.track { display: grid; grid-template-columns: var(--header-w) 1fr; border-bottom: 1px solid #1a1a1a; }
+.track { display: grid; grid-template-columns: var(--header-w) 1fr; border-bottom: 1px solid #1a1a1a; position: relative; }
+/* Bottom edge: drag to resize the track. */
+.track .resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; z-index: 8; }
+.track .resize:hover { background: #8cc4ff55; }
+.track-head .namerow { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.track-head .namerow .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.track-head .fold { width: 14px; flex: none; text-align: center; font-size: 10px; color: var(--text-dim); cursor: pointer; }
+.track-head .fold:hover { color: #fff; }
+.track-head .body.folded { padding-top: 1px; padding-bottom: 1px; }
+.btns.mini { gap: 2px; } .btns.mini .hb { width: 15px; height: 15px; font-size: 10px; }
 .track-head { display: flex; background: #2b2b2b; }
 .track-head .body { flex: 1; min-width: 0; }
-.track-head .strip { width: 14px; flex: none; display: flex; flex-direction: column; justify-content: space-between; align-items: center; color: #222; font-size: 9px; padding: 2px 0; cursor: pointer; }
+.track-head .strip { width: 6px; flex: none; display: flex; flex-direction: column; justify-content: space-between; align-items: center; color: #222; font-size: 9px; padding: 2px 0; cursor: pointer; }
 .track-head .body { padding: 3px 6px 3px 4px; display: flex; flex-direction: column; gap: 3px; }
 .track-head .name { text-align: center; font-weight: 700; cursor: pointer; position: relative; }
 .track-head .name::after { content: "▾"; position: absolute; right: 0; font-size: 10px; color: var(--text-dim); }

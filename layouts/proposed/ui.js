@@ -449,23 +449,56 @@ function laneDown(e, t, lane) {
   const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
   addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
 }
-function headerButtons(t) {
+// Height in pixels: folded = one row; otherwise the dragged height, or the preset.
+const FOLDED = 22;
+const trackHeight = (t) => (t.collapsed ? FOLDED : t.heightPx ?? HEIGHTS[t.height] ?? 96);
+// Drag the bottom edge of a track to resize it; Alt or a multi-track selection resizes all selected.
+// Snaps softly to the preset heights (within 6 px). Escape cancels.
+function resizeDown(e, t) {
+  e.preventDefault(); e.stopPropagation();
+  const ids = (e.altKey || S.edit.selectedTracks.size > 1) && S.edit.selectedTracks.has(t.id) ? [...S.edit.selectedTracks] : [t.id];
+  const rows = ids.map((id) => document.querySelector(`#tracks-scroll .track[data-track="${id}"]`)).filter(Boolean);
+  const h0 = trackHeight(t), y0 = e.clientY;
+  let hNew = h0;
+  dragging = true;
+  const set = (px) => rows.forEach((r) => r.querySelectorAll(".track-head, .lane").forEach((x) => { x.style.height = px + "px"; }));
+  const move = (ev) => {
+    hNew = Math.min(400, Math.max(26, h0 + ev.clientY - y0));
+    const near = Object.values(HEIGHTS).find((v) => Math.abs(v - hNew) <= 6);
+    if (near) hNew = near;
+    set(hNew);
+  };
+  const end = (commit) => {
+    removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true);
+    dragging = false;
+    if (!commit || hNew === h0) return render();
+    d("track.height", { tracks: ids, height: hNew }, "track edge");
+  };
+  const up = () => end(true);
+  const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
+  addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
+}
+function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
   const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: (e) => { e.stopPropagation(); d(id, { tracks: [t.id] }, "track header"); } }, txt);
   const canRec = k === "Audio" || k === "Instrument";
+  if (mini) return h("div", { cls: "btns mini" }, hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute));
   return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }), canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span", { cls: "hb blank" }),
     hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute));
 }
 const AUTO = ["Off", "Read", "Touch", "Latch", "Write", "Trim"];
 const nextAuto = (m) => AUTO[(AUTO.indexOf(m) + 1) % AUTO.length].toLowerCase();
 function trackRow(t, grid) {
-  const ht = HEIGHTS[t.height] || 96;
+  const ht = trackHeight(t);
   const views = t.kind === "Instrument" ? ["notes", "blocks", "volume"] : t.kind === "Audio" ? ["waveform", "blocks", "volume"] : ["volume", "pan", "mute"];
   const head = h("div", { cls: "track-head", style: { height: ht + "px" } },
-    h("div", { cls: "strip", style: { background: rgb(t.color) }, onclick: (ev) => choose(ev, Object.keys(HEIGHTS), t.height, (v) => d("track.height", { tracks: [t.id], height: v.toLowerCase() }, "track header")) }, "▾", "⤡"),
-    h("div", { cls: "body" },
-      h("div", { cls: "name", onclick: () => d("edit.select", { tracks: [t.id] }, "track header") }, t.name),
-      headerButtons(t),
+    h("div", { cls: "strip", style: { background: rgb(t.color) } }),
+    h("div", { cls: "body" + (t.collapsed ? " folded" : "") },
+      h("div", { cls: "namerow" },
+        h("span", { cls: "fold", title: t.collapsed ? "Open the track" : "Fold the track to one row", onclick: () => d("track.collapse", { tracks: [t.id] }, "track header") }, t.collapsed ? "▸" : "▾"),
+        h("div", { cls: "name", onclick: () => d("edit.select", { tracks: [t.id] }, "track header") }, t.name),
+        t.collapsed ? headerButtons(t, true) : null),
+      ht >= 40 ? headerButtons(t) : null,
       ht >= 64 ? h("div", { cls: "dd", onclick: (ev) => choose(ev, views, t.view, (v) => d("track.view", { tracks: [t.id], view: v }, "track header")) }, t.view) : null,
       ht >= 90 ? h("div", { cls: "dyn" }, h("span", { cls: "dd", style: { flex: "0 0 18px", padding: 0 }, onclick: () => d("demo.stub", { title: "Track menu" }, "track header") }, "✱"),
         h("span", { cls: "dd", onclick: () => d("demo.stub", { title: "Elastic audio menu" }, "track header") }, "dyn"),
@@ -497,7 +530,8 @@ function trackRow(t, grid) {
     lane.style.cursor = j ? "col-resize" : e.target.closest(".cbar") ? "grab" : movableAt(t, laneAt(e, lane)) ? "grab" : "";
   };
   lane.onmouseleave = () => { if (!dragging) { lane.classList.remove("joint-on"); lane.querySelector(".joint")?.remove(); } };
-  return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : ""), "data-track": t.id }, head, lane);
+  return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : ""), "data-track": t.id }, head, lane,
+    h("div", { cls: "resize", title: "Drag to resize (Alt: all selected tracks)", onmousedown: (e) => resizeDown(e, t) }));
 }
 
 // Fake waveforms: a pattern per track name, seeded so it is the same every frame.

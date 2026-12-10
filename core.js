@@ -209,7 +209,20 @@ const Core = (() => {
       trackRefs(p).forEach((t) => { t.hidden = p.hidden ?? !t.hidden; });
       return {};
     },
-    "track.height": (p) => { trackRefs(p).forEach((t) => { t.height = cap(p.height); }); return { height: p.height }; },
+    // height: a preset name, or (demo extension) a number of pixels.
+    "track.height": (p) => {
+      trackRefs(p).forEach((t) => {
+        if (typeof p.height === "number") { t.heightPx = clamp(Math.round(p.height), 26, 400); t.collapsed = false; }
+        else { t.height = cap(p.height); delete t.heightPx; }
+      });
+      return { height: p.height };
+    },
+    // Demo only: fold a track to one row, or open it again.
+    "track.collapse": (p) => {
+      const ts = trackRefs(p), on = p.collapsed ?? !ts.every((t) => t.collapsed);
+      ts.forEach((t) => { t.collapsed = on; });
+      return { collapsed: on };
+    },
 
     "markers.recall": ({ number }) => {
       const m = state.session.markers[number - 1];
