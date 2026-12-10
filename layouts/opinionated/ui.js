@@ -577,19 +577,23 @@ function laneDown(e, t, lane) {
       const rows = document.querySelectorAll("#tracks-scroll .track");
       const dy = ok ? rows[row].getBoundingClientRect().top - rows[vis.indexOf(first[0])].getBoundingClientRect().top : 0;
       // Over the start or end of a clip (its outer quarter): land flush before or after it.
-      // Shift also moves the clips on that side out of the way. Ctrl: none of this.
+      // With Shift the edge is a seam, and the pointer's side of it says which clips move:
+      // left of the line, all those before it; right, all those after. Ctrl: none of this.
       const px = p.clientX - lane.getBoundingClientRect().left;
-      let spot = null;
+      let spot = null; // {edge, side, c}: side "start" puts the block before the edge
       if (ok && !FREE) for (const c of vis[row].clips) {
         if (moving.includes(c.id)) continue;
         const l = sx(c.start), r = sx(c.start + c.length), zone = Math.min((r - l) / 4, 40);
-        if (px >= l && px < r && (px - l < zone || r - px <= zone)) spot = { c, side: px - l < zone ? "start" : "end" };
+        if (SHIFT) for (const edge of [c.start, c.start + c.length]) { // reaches both sides of the line
+          const off = px - sx(edge);
+          if (Math.abs(off) < zone && (!spot || Math.abs(off) < spot.off)) spot = { c, edge, side: off < 0 ? "start" : "end", off: Math.abs(off) };
+        } else if (px >= l && px < r && (px - l < zone || r - px <= zone)) spot = px - l < zone ? { c, edge: c.start, side: "start" } : { c, edge: c.start + c.length, side: "end" };
       }
       insert = null;
       let note = "", room = null;
       const dest = moving.map((id) => vis[vis.indexOf(Core.findClip(id)[0]) + shift]);
       if (spot) {
-        const edge = spot.side === "start" ? spot.c.start : spot.c.start + spot.c.length;
+        const { edge } = spot;
         by = Math.max(spot.side === "start" ? edge - to : edge - from, -from);
         note = `${spot.side === "start" ? "Before" : "After"} ${spot.c.name}`;
         if (SHIFT) {
@@ -597,7 +601,8 @@ function laneDown(e, t, lane) {
           room = Core.roomFor(S.session.tracks.filter((t) => tracks.includes(t.id)), moving, edge, spot.side, to - from);
           insert = { at: edge, side: spot.side, tracks };
           by = room.pos - from;
-          if (room.need) note += room.dir > 0 ? ", push right" : ", push left";
+          note = !room.need ? "Room enough" : room.dir < 0 ? "← Push all before"
+            : spot.side === "start" ? "No room before the start: push all after →" : "Push all after →";
         } else note += " (Shift: make room)";
         note += " · ";
       }
