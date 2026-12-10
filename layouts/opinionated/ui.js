@@ -791,7 +791,8 @@ function renderBottom() {
     const b = (label, id, p) => tbtn(label, id, p, false, "", id);
     tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click empty: add (none selected) · Shift-drag: select · double-click: delete`),
       b("Reverse Notes", "midi.reverse"), b("Invert Pitches", "midi.invert"), b("Double Length", "midi.double_length"), b("Halve Length", "midi.halve_length"),
-      b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration")];
+      b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration"),
+      h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")];
     content = rollBox();
   } else if (V.bottom === "memory") {
     tools = [h("b", {}, "MEMORY LOCATIONS"), h("span", { cls: "info" }, ""), tbtn("+ New", "markers.add")];
@@ -937,9 +938,17 @@ const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane
 // trim it, Alt-drag to copy; double-click deletes. Shift-drag (or any drag while notes are
 // selected) draws a selection box. Ctrl+C / Ctrl+V / Ctrl+D / Delete / Ctrl+A act on notes
 // after a click in the editor. Ctrl+wheel zooms time, Ctrl+Shift+wheel zooms pitch; drag the
-// piano keys up/down to zoom pitch. Drag across the velocity lane to paint; Shift: a ramp.
-const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null };
-const KB = 50, VEL_H = 70, RUL = 16;
+// piano keys up/down to zoom pitch.
+// Velocity lives in the notes: brighter is louder, and a note at least VEL_TALL px high
+// fills up to its velocity; drag that edge. Ctrl-drag any note up/down works at any height.
+// Both move all selected notes by the same amount, 1 per pixel. The lane is closed by
+// default (V or its button): drag across it to paint; Shift: a ramp.
+const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null, velLane: false, tip: null };
+const KB = 50, VEL_H = 70, RUL = 16, VEL_TALL = 16;
+const laneH = () => (MX.velLane ? VEL_H : 0);
+const velEdge = (p, vel) => py(p) + 1 + (MX.zy - 2) * (1 - vel / 127);
+const onVelEdge = (n, y) => MX.zy >= VEL_TALL && Math.abs(y - velEdge(n[0], n[3])) <= (MX.zy >= 22 ? 3 : 2);
+function toggleVelLane() { MX.velLane = !MX.velLane; renderBottom(); drawRoll(); }
 const tx = (tick) => KB + (tick - MX.scroll) * MX.zx;
 const xt = (x) => (x - KB) / MX.zx + MX.scroll;
 const py = (p) => RUL + (MX.top - p) * MX.zy;
@@ -978,14 +987,17 @@ function drawRoll() {
   const cv = $("#roll"), box = cv.parentElement;
   const W = box.clientWidth, H = box.clientHeight;
   cv.width = W; cv.height = H;
-  const g = cv.getContext("2d"), pc = midiClip(), rollH = H - VEL_H;
-  cv.onmousedown = rollDown; cv.onwheel = rollWheel;
+  const g = cv.getContext("2d"), pc = midiClip(), rollH = H - laneH();
+  cv.onmousedown = rollDown; cv.onwheel = rollWheel; cv.onmousemove = rollHover;
   if (!pc) { g.fillStyle = "#888"; g.font = "13px sans-serif"; g.fillText("No MIDI clip selected. Click here to start one at the playhead.", 20, 30); return; }
   const [t, c] = pc;
   if (MX.clip !== c.id) { // a new clip: fit its pitch range in view
     MX.clip = c.id; MX.sel = new Set(); MX.scroll = 0; MX.zx = 0;
     const ps = c.notes.map((n) => n[0]), lo = Math.min(60, ...ps) - 2, hi = Math.max(72, ...ps) + 2;
-    MX.zy = Math.min(20, Math.max(5, (rollH - RUL) / (hi - lo + 1))); MX.top = hi;
+    // Notes open tall enough to show their velocity; a wider range scrolls.
+    MX.zy = Math.min(20, Math.max(VEL_TALL, (rollH - RUL) / (hi - lo + 1)));
+    const rows = (rollH - RUL) / MX.zy, mid = [...ps].sort((a, b) => a - b)[ps.length >> 1] ?? 66;
+    MX.top = hi - lo + 1 <= rows ? hi : Math.min(hi, Math.round(mid + rows / 2));
   }
   if (!MX.zx) MX.zx = (W - KB) / (960 * 4 * 8);
   const lenT = Math.round(c.length / Core.samplesPerBeat() * 960);
@@ -999,17 +1011,36 @@ function drawRoll() {
   for (let q = Math.floor(MX.scroll / step) * step; tx(q) < W; q += step) { if (tx(q) < KB) continue; g.fillStyle = q % 3840 ? "#333" : "#555"; g.fillRect(tx(q), 0, 1, rollH); }
   g.fillStyle = "#0008"; g.fillRect(Math.max(KB, tx(lenT)), 0, W, rollH); // after the clip end
   const notes = MX.live || c.notes, col = rgb(t.color.map((v) => Math.min(255, v + 30)));
-  g.fillStyle = "#1f1f1f"; g.fillRect(KB, rollH, W - KB, VEL_H);
-  g.fillStyle = "#aaa"; g.font = "11px sans-serif"; g.fillText("Velocity", 4, rollH + VEL_H / 2);
+  if (MX.velLane) {
+    g.fillStyle = "#1f1f1f"; g.fillRect(KB, rollH, W - KB, VEL_H);
+    g.fillStyle = "#aaa"; g.font = "11px sans-serif"; g.fillText("Velocity", 4, rollH + VEL_H / 2);
+  }
+  const shade = (vel, k = 1) => { const f = k * (0.35 + 0.65 * vel / 127); return rgb(t.color.map((v) => Math.round(Math.min(255, v + 30) * f))); };
   notes.forEach(([p, st, len, vel], i) => {
     const x = tx(st), sel = MX.sel.has(i);
     if (x > W || tx(st + len) < KB) return;
+    if (py(p) + MX.zy > RUL && py(p) < rollH) {
+      const nx = Math.max(KB, x), nw = Math.max(3, tx(st + len) - nx - 1), ny = py(p) + 1, nh = MX.zy - 2;
+      if (MX.zy >= VEL_TALL) {
+        const edge = velEdge(p, vel);
+        g.fillStyle = shade(vel, 0.4); g.fillRect(nx, ny, nw, nh);
+        g.fillStyle = shade(vel); g.fillRect(nx, edge, nw, ny + nh - edge);
+        g.fillStyle = sel ? "#fff" : "#ffffffb0"; g.fillRect(nx, edge - 1, nw, 2);
+      } else { g.fillStyle = shade(vel); g.fillRect(nx, ny, nw, nh); }
+      if (sel) { g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.strokeRect(nx + 0.75, ny + 0.75, Math.max(1, nw - 1.5), nh - 1.5); }
+    }
+    if (!MX.velLane) return;
     g.fillStyle = sel ? "#fff" : col;
-    if (py(p) + MX.zy > 0 && py(p) < rollH) g.fillRect(Math.max(KB, x), py(p) + 1, Math.max(3, tx(st + len) - Math.max(KB, x) - 1), MX.zy - 2);
     const vh = (vel / 127) * (VEL_H - 8);
     if (x >= KB) { g.fillRect(x, rollH + VEL_H - vh, 2, vh); g.beginPath(); g.arc(x + 1, rollH + VEL_H - vh, 2.5, 0, 7); g.fill(); }
   });
   drawRollRuler(g, W);
+  if (MX.tip) {
+    const [x, y, text] = MX.tip;
+    g.font = "11px sans-serif";
+    const w = g.measureText(text).width + 8, bx = Math.min(W - w, x + 12), by = Math.max(RUL, y - 20);
+    g.fillStyle = "#000d"; g.fillRect(bx, by, w, 16); g.fillStyle = "#fff"; g.fillText(text, bx + 4, by + 12);
+  }
   const [vs, hs] = [$(".rollwrap .zscale.v"), $(".rollwrap .zscale.h")];
   if (vs) place(vs, logFrac(MX.zy, 4, 40));
   if (hs) place(hs, logFrac(MX.zx, 0.005, 2));
@@ -1028,7 +1059,7 @@ function drawRollRuler(g, W) {
 }
 // The roll and its two zoom scales.
 function rollBox() {
-  const zoomPitch = (f) => { const rows = ($("#roll").height - RUL - (MX.velLane ? VEL_H : 0)) / 2, mid = MX.top - rows / MX.zy; MX.zy = logVal(f, 4, 40); MX.top = mid + rows / MX.zy; drawRoll(); };
+  const zoomPitch = (f) => { const rows = ($("#roll").height - RUL - laneH()) / 2, mid = MX.top - rows / MX.zy; MX.zy = logVal(f, 4, 40); MX.top = mid + rows / MX.zy; drawRoll(); };
   const zoomTime = (f) => { const half = ($("#roll").width - KB) / 2, mid = MX.scroll + half / MX.zx; MX.zx = logVal(f, 0.005, 2); MX.scroll = Math.max(0, mid - half / MX.zx); drawRoll(); };
   return h("div", { cls: "rollwrap" }, h("div", { cls: "rollhold" }, h("canvas", { id: "roll" })),
     zoomScale(true, 0.5, zoomPitch, "Pitch zoom (Ctrl+Shift+wheel, or drag the piano keys)"), h("div"),
@@ -1056,7 +1087,7 @@ function rollDown(e) {
   MX.focus = true; V.trackFocus = false;
   const pc = midiClip();
   if (!pc) { const t = midiTrack(), bar = Core.samplesPerBar(); return t && newMidiClip(t.id, Math.floor(S.transport.playhead / bar) * bar, null, "midi editor"); }
-  const [, c] = pc, cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, rollH = cv.height - VEL_H;
+  const [, c] = pc, cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, rollH = cv.height - laneH();
   const notes = c.notes.map((n) => [...n]), redraw = () => drawRoll();
   if (y < RUL) { // the ruler: drag up/down zooms time, sideways scrolls, double-click fits the clip
     if (e.detail === 2) { MX.scroll = 0; MX.zx = (cv.width - KB) / Math.max(960, c.length / Core.samplesPerBeat() * 960); return redraw(); }
@@ -1069,6 +1100,8 @@ function rollDown(e) {
   }
   if (y >= rollH) return velPaint(e, c, notes, x, y, rollH);
   const hit = noteAt(notes, x, y), dbl = e.detail === 2;
+  const onTrim = (n) => tx(n[1] + n[2]) - tx(n[1]) > 10 && (x - tx(n[1]) <= 5 || tx(n[1] + n[2]) - x <= 5);
+  if (hit >= 0 && (e.ctrlKey || e.metaKey || (!dbl && !e.shiftKey && !e.altKey && onVelEdge(notes[hit], y) && !onTrim(notes[hit])))) return velDrag(e, c, notes, hit, x, y);
   if (hit >= 0 && dbl) return commitNotes(c, notes.filter((_, i) => i !== hit), notes.filter((_, i) => i !== hit).map(() => false), "Delete Note");
   if (hit >= 0) {
     if (e.shiftKey) { MX.sel.has(hit) ? MX.sel.delete(hit) : MX.sel.add(hit); return redraw(); }
@@ -1115,6 +1148,35 @@ function rollDown(e) {
     commitNotes(c, live, live.map(() => false), "Add Note");
   });
 }
+// Drag a note's velocity: the selected notes move together (the note alone if not selected).
+function velDrag(e, c, notes, hit, x, y) {
+  const before = new Set(MX.sel);
+  if (!MX.sel.has(hit)) MX.sel = new Set([hit]);
+  const sel = [...MX.sel], out = notes.map((n) => [...n]);
+  const show = (dy) => {
+    for (const i of sel) out[i][3] = Math.min(127, Math.max(1, notes[i][3] - Math.round(dy)));
+    MX.live = out; MX.tip = [x, y + dy, `Velocity ${out[hit][3]}${sel.length > 1 ? ` (${sel.length} notes)` : ""}`]; drawRoll();
+  };
+  show(0);
+  follow(e, (dx, dy) => show(dy), (ok, moved) => {
+    MX.live = null; MX.tip = null;
+    if (!ok) MX.sel = before;
+    if (!ok || !moved) return drawRoll();
+    commitNotes(c, out, out.map((_, i) => MX.sel.has(i)), "Change Velocity");
+  });
+}
+function rollHover(e) {
+  const pc = midiClip(), cv = e.currentTarget;
+  if (!pc || e.buttons) return;
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const notes = pc[1].notes, i = y < RUL || y >= cv.height - laneH() ? -1 : noteAt(notes, x, y);
+  let cur = y < RUL ? "zoom-in" : "";
+  if (i >= 0) {
+    const [, st, len] = notes[i], wide = tx(st + len) - tx(st) > 10;
+    cur = wide && (x - tx(st) <= 5 || tx(st + len) - x <= 5) ? "ew-resize" : e.ctrlKey || e.metaKey || onVelEdge(notes[i], y) ? "ns-resize" : "move";
+  }
+  cv.style.cursor = cur;
+}
 function velPaint(e, c, notes, x0, y0, rollH) {
   const velAt = (y) => Math.min(127, Math.max(1, Math.round((rollH + VEL_H - 4 - y) / (VEL_H - 8) * 127)));
   const only = MX.sel.size ? MX.sel : null, out = notes.map((n) => [...n]);
@@ -1148,7 +1210,8 @@ function rollKey(e) {
   if (!MX.focus || V.bottom !== "midi" || !pc) return false;
   const [, c] = pc, ctrl = e.ctrlKey || e.metaKey, notes = c.notes.map((n) => [...n]), sel = [...MX.sel].sort((a, b) => a - b);
   const span = () => { const s = sel.map((i) => notes[i]); return [Math.min(...s.map((n) => n[1])), Math.max(...s.map((n) => n[1] + n[2]))]; };
-  if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const keep = notes.filter((_, i) => !MX.sel.has(i)); commitNotes(c, keep, keep.map(() => false), "Delete Notes"); }
+  if (!ctrl && !e.altKey && e.key.toLowerCase() === "v") toggleVelLane();
+  else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const keep = notes.filter((_, i) => !MX.sel.has(i)); commitNotes(c, keep, keep.map(() => false), "Delete Notes"); }
   else if (ctrl && e.key === "a") { MX.sel = new Set(notes.map((_, i) => i)); drawRoll(); }
   else if (ctrl && e.key === "c" && sel.length) { const [a] = span(); MX.clipboard = sel.map((i) => [notes[i][0], notes[i][1] - a, notes[i][2], notes[i][3]]); }
   else if (ctrl && (e.key === "v" || e.key === "d")) {
