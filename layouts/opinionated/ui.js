@@ -2777,6 +2777,8 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("resize", () => render());
 render();
+// The Mix window (node graph and fader dock) is in graph.js, next to this file.
+document.body.appendChild(Object.assign(document.createElement("script"), { src: document.currentScript.src.replace(/ui\.js.*$/, "graph.js"), async: false }));
 
 // Test hook: with #t in the address, the window title shows the last command and its
 // result, so a scripted check can read it (xdotool getwindowname) instead of a screenshot.

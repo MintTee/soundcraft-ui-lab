@@ -641,6 +641,68 @@ const Core = (() => {
       if (t.auto?.["b" + p.block]) t.auto["b" + id] = structuredClone(t.auto["b" + p.block]);
       return id;
     }),
+    // ---- Routing (Mix graph). A bus is an Aux track whose input is the bus name; a track
+    // whose output is no bus goes to the main output.
+    "track.output": (p) => {
+      const ts = trackRefs(p).filter((t) => t.kind !== "Master");
+      if (!ts.length) return { ok: false, note: "no track" };
+      const bus = p.output === "main" ? null : busTrack(p.output);
+      if (p.output !== "main" && !bus) return { ok: false, note: "no such bus" };
+      if (bus && ts.some((t) => feeds(bus, t))) return { ok: false, note: "would feed back" };
+      snapshot("Track Output");
+      ts.forEach((t) => { t.mixer.output = bus ? bus.mixer.input : "Out 1-2"; });
+      return { tracks: ts.map((t) => t.name), output: p.output };
+    },
+    "mix.send": (p) => {
+      const [t] = trackRefs({ tracks: [p.track] }), bus = busTrack(p.bus);
+      if (!t || !bus) return { ok: false, note: "no track or bus" };
+      if (feeds(bus, t)) return { ok: false, note: "would feed back" };
+      const sends = t.mixer.sends, had = sends.findIndex((x) => x?.bus === bus.mixer.input);
+      const slot = p.slot ?? (had >= 0 ? had : sends.findIndex((x) => !x));
+      if (slot < 0) return { ok: false, note: "all send slots are in use" };
+      snapshot("Send");
+      sends[slot] = { bus: bus.mixer.input, db: clamp(p.level_db ?? sends[slot]?.db ?? -12, -144, 12) };
+      return { track: t.id, slot, bus: bus.mixer.input };
+    },
+    "mix.send_level": (p) => {
+      const [t] = trackRefs({ tracks: [p.track] }), send = t?.mixer.sends[p.slot];
+      if (!send) return { ok: false, note: "empty send slot" };
+      snapshot("Send Level");
+      send.db = clamp(p.db, -144, 12);
+      return { track: t.id, slot: p.slot, db: send.db };
+    },
+    "mix.send_remove": (p) => {
+      const [t] = trackRefs({ tracks: [p.track] });
+      if (!t?.mixer.sends[p.slot]) return { ok: false, note: "empty send slot" };
+      snapshot("Remove Send");
+      t.mixer.sends[p.slot] = null;
+      return { track: t.id, slot: p.slot };
+    },
+    // Demo only: a new Aux bus fed by these tracks, in one undo step.
+    "mix.group_to_bus": (p) => {
+      const ts = trackRefs(p).filter((t) => t.kind !== "Master");
+      if (!ts.length) return { ok: false, note: "no track" };
+      snapshot("Group to Bus");
+      const bus = addBus(p.name);
+      const out = ts[0].mixer.output, parent = busTrack(out);
+      // Tracks that shared a bus keep it, one level up.
+      if (parent && ts.every((t) => t.mixer.output === out)) bus.mixer.output = out;
+      ts.forEach((t) => { t.mixer.output = bus.mixer.input; });
+      return { bus: bus.id, name: bus.name, tracks: ts.length };
+    },
+    // Demo only: move a block to another track's chain, with its curve.
+    "chain.transfer": (p) => {
+      const [from] = trackRefs({ tracks: [p.from] }), [to] = trackRefs({ tracks: [p.track] });
+      const i = from ? chainOf(from).findIndex((b) => b.id === p.block) : -1;
+      if (i < 0 || !to || to === from) return { ok: false, note: "no such block" };
+      if (from.frozen || to.frozen) return { ok: false, note: "frozen" };
+      snapshot("Move Block");
+      const [b] = from.chain.splice(i, 1), id = Math.max(0, ...chainOf(to).map((x) => x.id)) + 1;
+      to.chain.splice(p.index ?? to.chain.length, 0, { ...b, id });
+      if (from.auto?.["b" + b.id]) { to.auto = { ...(to.auto || {}), ["b" + id]: from.auto["b" + b.id] }; delete from.auto["b" + b.id]; }
+      [from, to].forEach(syncInserts);
+      return { from: from.id, track: to.id, block: id };
+    },
     "automation.lane_set": (p = {}) => {
       const [t] = trackRefs({ tracks: [p.track] });
       if (!t) return { ok: false, note: "no track" };
@@ -722,10 +784,31 @@ const Core = (() => {
     if (p.block !== undefined && i < 0) return { ok: false, note: "no such block" };
     snapshot(label);
     const block = edit(t, t.chain, i) ?? p.block;
-    // The mix view's inserts follow the plug-in blocks.
+    syncInserts(t);
+    return { track: t.id, block };
+  }
+  // The mix view's inserts follow the plug-in blocks.
+  function syncInserts(t) {
     const plugs = t.chain.filter((b) => b.type === "plugin").map((b) => b.plugin);
     t.mixer.inserts = Array.from({ length: Math.max(plugs.length, t.mixer.inserts.length) }, (_, k) => plugs[k] ?? null);
-    return { track: t.id, block };
+  }
+  const busTrack = (ref) => state.session.tracks.find((t) => t.kind === "Aux" && (t.id === ref || t.mixer.input === ref));
+  // Whether a's signal reaches b, through outputs and sends (or a is b).
+  function feeds(a, b, seen = new Set()) {
+    if (a === b) return true;
+    if (seen.has(a)) return false;
+    seen.add(a);
+    return [a.mixer.output, ...a.mixer.sends.map((x) => x?.bus)].some((name) => { const n = name && busTrack(name); return n && feeds(n, b, seen); });
+  }
+  function addBus(name) {
+    const ts = state.session.tracks;
+    let n = 1;
+    while (!name || ts.some((t) => t.name === name)) name = `Bus ${n++}`;
+    const t = { id: Math.max(...ts.flatMap((x) => [x.id, ...x.clips.map((c) => c.id)])) + 1, name, kind: "Aux", format: "Stereo", color: [120, 140, 190], view: "volume", height: "Medium", clips: [],
+      mixer: { volume: 0, pan: [0], mute: false, solo: false, input: name, output: "Out 1-2", automation: "Read", inserts: Array(5).fill(null), sends: Array(5).fill(null) } };
+    const at = ts.findIndex((x) => x.kind === "Master");
+    ts.splice(at < 0 ? ts.length : at, 0, t);
+    return t;
   }
   function zoom(spp) { state.view.samplesPerPx = clamp(spp, 20, 40000); return { samples_per_px: Math.round(state.view.samplesPerPx) }; }
   function locate(at) { state.transport.playhead = Math.max(0, Math.round(at)); return { at: state.transport.playhead }; }

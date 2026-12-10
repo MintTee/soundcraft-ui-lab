@@ -131,4 +131,10 @@ window.SC_CHANGES = [
   { area: "Meters", title: "A meter in the MIDI Editor",
     detail: "Left of the keyboard: the level of the notes of the clip in the editor, during playback. Faked from note velocity.",
     reason: "While editing one clip you see its own level without looking for its track." },
+  { area: "Mix", title: "The Mix window is a node graph",
+    detail: "Tracks, buses, effect returns and the Master are nodes; signal goes left to right. A bus is a box: drag a track into it to route it there, out of it to send it back to the Master. Drag ● to set an output and ◆ to add a send (right-click a send cable: level, remove). Plug-ins are chips in each node: drag to reorder or to another track, + adds, right-click bypasses or removes. G puts the selection in a new bus, T tidies. Cables are as thick as the level and turn green (red when clipping) with the signal.",
+    reason: "A console shows routing as text in small slots, and you trace it in your head. A graph shows where every sound goes and what happens to it. To keep a free canvas from turning into housekeeping: placement is automatic until you drag, chains need no cables, and a bus is a box." },
+  { area: "Mix", title: "Faders in a dock under the graph",
+    detail: "Faders, pan, S, M, send levels and meters side by side in the bottom panel, for the selected nodes (a bus brings its tracks) or all of them. The nodes have no faders.",
+    reason: "The graph answers where sound goes, the dock how loud. Balancing needs faders aligned next to each other, which a free canvas cannot give." },
 ];
