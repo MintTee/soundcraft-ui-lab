@@ -2789,7 +2789,7 @@ addEventListener("keydown", (e) => {
 addEventListener("resize", () => render());
 render();
 // The Mix window of this layout: the model (no screen code), the demo song, then the drawing.
-for (const file of ["model.js", "demo.js", "graph.js"]) document.body.appendChild(Object.assign(document.createElement("script"), { src: document.currentScript.src.replace(/ui\.js.*$/, file), async: false }));
+for (const file of ["model.js", "demo.js", "route.js", "graph.js"]) document.body.appendChild(Object.assign(document.createElement("script"), { src: document.currentScript.src.replace(/ui\.js.*$/, file), async: false }));
 
 // Test hook: with #t in the address, the window title shows the last command and its
 // result, so a scripted check can read it (xdotool getwindowname) instead of a screenshot.

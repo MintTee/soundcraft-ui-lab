@@ -1,7 +1,7 @@
 // SoundCraft Nodes: the Mix window. This file only draws Mixer (model.js) and sends it commands;
 // node positions, what is open and what the panel holds are the only things it keeps.
 const M = Mixer;
-const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true, panel: null, open: new Set(), sel: new Set(), dockH: 0 };
+const G = { pos: {}, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, panel: null, open: new Set(), sel: new Set(), dockH: 0 };
 const gr = () => S.session.graph;
 const mixTracks = () => S.session.tracks.filter((t) => !t.hidden && t.kind !== "Folder");
 const groups = () => S.session.tracks.filter((t) => t.kind === "Folder");
@@ -191,7 +191,7 @@ function layout(world) {
         at += n.offsetWidth - 1;
       });
       r.y = p.y + r.h / 2;
-      y += r.h + 7;
+      y += r.h + 12; // room for cables between rows
     }
     x += Math.max(...col.map((r) => r.w)) + 70;
   }
@@ -219,7 +219,7 @@ const curve = (a, b) => { const k = Math.max(40, Math.abs(b.x - a.x) / 2); retur
 const width = (db) => Math.max(1, Math.min(8, (db + 48) / 8));
 function path(a, b, attrs) {
   const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  p.setAttribute("d", curve(a, b));
+  p.setAttribute("d", typeof a === "string" ? a : curve(a, b)); // a ready path, or two ends
   for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, v);
   $("#gwires").append(p);
   return p;
@@ -240,24 +240,61 @@ const nodeAt = (id) => $(`#gworld .gnode[data-node="${id}"]`);
 const paramAt = (id, p) => $(`#gworld .gparam[data-node="${id}"][data-param="${p}"]`);
 const centre = (el) => { const r = el.getBoundingClientRect(); return toWorld(r.left + r.width / 2, r.top + r.height / 2); };
 function drawWires() { drawCables(); drawFrames(); }
+// ---- where each cable runs: round the nodes, snapped ones counting as one block ----
+const ROUTED = new Map(); // cable id -> its path, kept while nodes are being dragged
+const OUT = 11; // how far a cable runs straight out of a port
+function rowBoxes() {
+  const of = new Map(), list = rows().map((ids) => {
+    const els = ids.map(nodeAt);
+    const box = { l: Math.min(...els.map((e) => e.offsetLeft)), t: Math.min(...els.map((e) => e.offsetTop)), r: Math.max(...els.map((e) => e.offsetLeft + e.offsetWidth)), b: Math.max(...els.map((e) => e.offsetTop + e.offsetHeight)) };
+    ids.forEach((id) => of.set(id, box));
+    return box;
+  });
+  return { list, of };
+}
+// The first stretch, from a port or a value to open space: its points, port first.
+function leadOut(c, a, box) {
+  const el = nodeAt(c.from);
+  if (!el.classList.contains("snapR")) return [a, { x: box.r + OUT, y: a.y }];
+  return c.fromParam ? [a, { x: a.x + 2, y: a.y }, { x: a.x + 2, y: box.b + Route.GAP }] : [a, { x: a.x, y: box.b + Route.GAP }];
+}
+// The last stretch, ending on the input or the value.
+function leadIn(c, z, box) {
+  if (!nodeAt(c.to).classList.contains("snapL")) return [{ x: box.l - OUT, y: z.y }, z];
+  return [{ x: z.x - 3, y: box.b + Route.GAP }, { x: z.x - 3, y: z.y }, z];
+}
 function drawCables() {
   const svg = $("#gwires");
   if (!svg) return;
   svg.replaceChildren();
   $("#ghits").replaceChildren();
-  for (const c of gr().cables) {
-    if (snapped(c) && nodeAt(c.from).classList.contains("snapR")) continue;
-    const from = M.node(c.from), to = M.node(c.to);
-    const a = c.fromParam ? anchor(paramAt(c.from, c.fromParam), "right") : centre(nodeAt(c.from).querySelector(".gout"));
-    const z = c.param ? anchor(paramAt(c.to, c.param), "left") : centre(nodeAt(c.to).querySelector(`.gin[data-port="${c.port}"]`));
+  const cables = gr().cables.filter((c) => !(snapped(c) && nodeAt(c.from).classList.contains("snapR")));
+  const ends = cables.map((c) => ({ c, a: c.fromParam ? anchor(paramAt(c.from, c.fromParam), "right") : centre(nodeAt(c.from).querySelector(".gout")),
+    z: c.param ? anchor(paramAt(c.to, c.param), "left") : centre(nodeAt(c.to).querySelector(`.gin[data-port="${c.port}"]`)) }));
+  let shapes;
+  // While dragging, only the dragged nodes' cables follow, as curves; the rest keep their way.
+  if (G.moving) shapes = ends.map(({ c, a, z }) => (G.moving.has(c.from) || G.moving.has(c.to) ? curve(a, z) : ROUTED.get(c.id) || curve(a, z)));
+  else {
+    const { list, of } = rowBoxes();
+    const leads = ends.map(({ c, a, z }) => ({ out: leadOut(c, a, of.get(c.from)), into: leadIn(c, z, of.get(c.to)) }));
+    const found = Route.all(list, leads.map((l, i) => ({ from: l.out.at(-1), to: l.into[0], source: ends[i].c.from })));
+    ROUTED.clear();
+    shapes = ends.map(({ c, a, z }, i) => {
+      const d = found[i] ? Route.draw([...leads[i].out, ...found[i], ...leads[i].into]) : curve(a, z);
+      ROUTED.set(c.id, d);
+      return d;
+    });
+  }
+  ends.forEach(({ c }, i) => {
+    const from = M.node(c.from), to = M.node(c.to), shape = shapes[i];
     const kind = !c.param ? (to.type === "envelope" ? "gkey" : "gwire") : "gctl" + (c.fromParam ? " link" : from.type === "envelope" ? " env" : "");
-    const line = path(a, z, { class: kind, "data-src": c.from, "stroke-width": 3 });
-    if (!c.param && to.type !== "envelope") path(a, z, { class: "gpulse" });
-    const h2 = hit(a, z, `${M.label(from)}${c.fromParam ? " " + c.fromParam : ""} → ${M.label(to)}${c.param ? " " + c.param : ""} · double-click: remove`,
+    const line = path(shape, null, { class: kind, "data-src": c.from, "stroke-width": 2.5 });
+    if (!c.param && to.type !== "envelope") path(shape, null, { class: "gpulse" });
+    const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + c.fromParam : ""} → ${M.label(to)}${c.param ? " " + c.param : ""} · double-click: remove`,
       () => d("graph.disconnect", { cable: c.id }, "cable double-click"), (e) => cableMenu(e, c));
     h2.dataset.cable = c.id;
     line.dataset.cable = c.id;
-  }
+  });
 }
 // A group is framed around the rows its members start, once for each cluster of them.
 function drawFrames() {
@@ -314,10 +351,12 @@ function nodeDown(e, n) {
     clear();
     drop = find(ev);
     drop?.el?.classList.add("drop");
+    G.moving = new Set(ids);
     drawCables();
     if (drop) showPos(ev, drop.say, "Escape cancels"); else hidePos();
   }, (ok, moved) => {
     hidePos(); clear();
+    G.moving = null;
     if (ok && !moved) {
       if (e.shiftKey || e.ctrlKey) { if (!G.sel.delete(n.id)) G.sel.add(n.id); }
       else { if (isOpenable(n) && !G.open.delete(n.id)) G.open.add(n.id); G.sel = new Set([n.id]); }
