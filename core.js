@@ -951,6 +951,9 @@ const Core = (() => {
   }
 
   // ---- dispatch: the only door into the core (and the debug log) ----
+  // A layout's model may add (or replace) commands, and bring the session up to date after each one.
+  const derived = [];
+  const extend = (make) => Object.assign(H, make({ H, snapshot, trackRefs }));
   // UI-layer handlers are registered by ui.js with Core.registerUi.
   const UIH = {};
   function layerOf(id) {
@@ -973,6 +976,7 @@ const Core = (() => {
     } catch (e) {
       result = { ok: false, error: String(e) };
     }
+    derived.forEach((f) => f(id));
     const entry = { time: new Date(), source, id, params, result, layer: layerOf(id), handled: !!h, by: H[id] ? "core" : UIH[id] ? "ui" : "-" };
     cursor(id);
     logListeners.forEach((f) => f(entry));
@@ -985,6 +989,7 @@ const Core = (() => {
     on: (f) => listeners.add(f),
     onLog: (f) => logListeners.add(f),
     registerUi: (handlers) => Object.assign(UIH, handlers),
+    extend, derive: (f) => derived.push(f),
     has: (id) => !!(H[id] || UIH[id]),
     samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources, roomFor, chainOf, faderAt,
   };
