@@ -1,4 +1,4 @@
-// SoundCraft Nodes: the demo song, grown until a graph is worth having, then turned into one.
+// SoundCraft Opinionated: the demo song, grown until a graph is worth having, then turned into one.
 // Not an undo step.
 (() => {
   const undo = S.undo.length, tracks = S.session.tracks, named = (n) => tracks.find((t) => t.name === n);

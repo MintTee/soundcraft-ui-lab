@@ -611,3 +611,39 @@ button { font: inherit; color: inherit; }
 .ghit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
 .ghit.off { pointer-events: none; }
 .gout.open { background: #1b1b1b; border-color: #9fb4d0; }
+
+/* ---------------- Mixer graph ---------------- */
+.gworld > .gnode { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 2px; width: max-content; min-width: 62px; padding: 2px 7px 4px; font-size: 11px;
+  background: var(--panel-2); border: 1px solid #555; border-top: 3px solid; border-radius: 6px; cursor: grab; box-sizing: border-box; }
+.gworld > .gnode.snapL { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.gworld > .gnode.snapR { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.gworld > .gnode.t-bus, .gworld > .gnode.t-master { background: #283039; }
+.gworld > .gnode.t-envelope { border-style: dashed; background: #1f2d2b; }
+.gworld > .gnode.t-automation { border-style: dotted; background: #2e2a1f; }
+.gworld > .gnode.sel { border-color: #8cc4ff; box-shadow: 0 0 0 1px #8cc4ff; }
+.gworld > .gnode.drop, .gworld > .gnode.aim { outline: 3px solid #e0b050; outline-offset: 1px; }
+.gnode .ghead { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0; border: 0; white-space: nowrap; }
+.gnode.off .ghead { opacity: .4; text-decoration: line-through; }
+.gnode .gfoot { display: flex; align-items: center; gap: 2px; }
+.gnode .hb { width: 14px; height: 13px; font-size: 9px; }
+.gnode .hb.byp.on, .gstrip .hb.byp.on { background: #3fbfa5; color: #111; }
+.gnode .gparams { display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 0; }
+.gnode .gparam { margin: 0; white-space: nowrap; cursor: pointer; }
+.gnode .gparam.gval { background: none; border: 0; padding: 0; margin-left: auto; font-family: var(--mono); }
+.gnode .gparam.gact { display: block; width: 28px; height: 7px; margin-left: 2px; padding: 0; background: #111; border: 1px solid #444; border-radius: 2px; overflow: hidden; cursor: ew-resize; }
+.gnode .gact i { display: block; height: 100%; background: #3fbfa5; pointer-events: none; }
+.gnode .gparam.driven { color: #ffd27f; border-color: #e0b050; }
+.gnode .gparam.aim { outline: 2px solid #e0b050; }
+.gnode .gmeter { position: absolute; left: 3px; right: 3px; bottom: 0; width: auto; height: 2px; }
+.gin { position: absolute; left: -5px; top: calc(50% - 5px); width: 8px; height: 8px; border-radius: 50%; background: #1b1b1b; border: 1px solid #9fb4d0; z-index: 3; }
+.gin.a { top: calc(25% - 4px); } .gin.b { top: calc(75% - 4px); }
+.gnode.snapL > .gin { opacity: 0; }
+.gnode > .gout { top: calc(50% - 6px); }
+.gnode > .gout.low { top: auto; bottom: -6px; right: 3px; opacity: .45; }
+.gnode > .gout.low:hover { opacity: 1; }
+.gnode > .gout.control { background: #e0b050; border-radius: 2px; }
+.gctl.env { stroke: #3fbfa5; stroke-dasharray: 8 5; }
+.gctl.link { stroke: #b9c2cf; }
+.gframe-name { cursor: pointer; }
+.ae-stack .flow + .blk { flex: none; }
+#gwires :is(.gwire, .gkey, .gctl).dim { stroke: #777; opacity: .18; animation: none; }

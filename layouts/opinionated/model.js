@@ -1,4 +1,4 @@
-// SoundCraft Nodes: the mixer as one graph of nodes and cables. No screen code here: what is
+// SoundCraft Opinionated: the mixer as one graph of nodes and cables. No screen code here: what is
 // connected to what, every parameter's value and every signal's level. The UI reads it and sends
 // commands; node positions are the UI's business. Demo only: the engine has tracks, inserts and
 // sends instead. The Edit window still reads tracks, so each command ends by writing the graph

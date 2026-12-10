@@ -1589,8 +1589,10 @@ const PICKED = new Map(); // track id -> picked block key ("volume" is the fader
 const KIND = { gain: "volume", pan: "pan", mute: "mute", plugin: "mix" };
 const PLUGINS = ["EQ7", "Comp", "Satur", "Chorus", "Plate", "Max"];
 const blockKey = (b) => "b" + b.id;
+// A node that is not on the track's line (a branch, or another parameter), while it is being edited.
+const offBlock = (t) => (V.offNode?.track === t.id && !Core.chainOf(t).some((b) => String(b.id) === V.offNode.key) ? Mixer.block(V.offNode.key) : null);
 function picked(t) {
-  const b = Core.chainOf(t).find((x) => blockKey(x) === PICKED.get(t.id));
+  const b = [...Core.chainOf(t), offBlock(t)].find((x) => x && blockKey(x) === PICKED.get(t.id));
   if (!b) return { key: "volume", kind: "volume", flat: t.mixer.volume };
   return { key: blockKey(b), b, kind: KIND[b.type], flat: b.value ?? (b.type === "plugin" ? 100 : 0) };
 }
@@ -1671,12 +1673,13 @@ function stack(t) {
   // The signal goes down: an arrow between each step, with "+ Add" where a new block lands.
   const flow = () => h("span", { cls: "flow" }, "↓");
   const fader = h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume. Move it along the chain in the mixer", onclick: () => pickBlock(t, "volume") }, "Fader");
-  const mid = Core.faderAt(t) < chips.length;
+  const mid = Core.faderAt(t) < chips.length, off = offBlock(t);
   if (mid) chips.splice(Core.faderAt(t), 0, fader);
   return h("div", { cls: "ae-stack" }, ...chips.flatMap((c) => [c, flow()]),
     h("button", { cls: "tbtn add", disabled: !!t.frozen, title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.right, r.top); } }, "+ Add"),
-    ...(mid ? [] : [flow(), fader]));
+    ...(mid ? [] : [flow(), fader]),
+    ...(off ? [h("span", { cls: "flow", title: "Not on this line" }, "┄"), h("button", { cls: `tbtn param blk ${off.type}` + (at.key === blockKey(off) ? " on" : ""), title: "Elsewhere in the graph", onclick: () => pickBlock(t, blockKey(off)) }, "↳ " + off.name)] : []));
 }
 // Points picked with the selection box. Tied to the very list they index: any edit or undo
 // replaces it, which drops the selection.
@@ -1726,6 +1729,7 @@ function drawGains(lane, t, at) {
   const all = [...Core.chainOf(t), { id: 0, type: "gain", fader: true }];
   const gain = (b) => (b.fader ? { pts: t.auto?.volume || [], def: t.mixer.volume } : { pts: t.auto?.[blockKey(b)] || [], def: b.value ?? 0 });
   const mine = all.findIndex((b) => (b.fader ? "volume" : blockKey(b)) === at.key);
+  if (mine < 0) return;
   let lo = mine, hi = mine;
   while (lo > 0 && all[lo - 1].type !== "plugin") lo--;
   while (hi < all.length - 1 && all[hi + 1].type !== "plugin") hi++;
@@ -2784,8 +2788,8 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("resize", () => render());
 render();
-// The Mix window (node graph and fader dock) is in graph.js, next to this file.
-document.body.appendChild(Object.assign(document.createElement("script"), { src: document.currentScript.src.replace(/ui\.js.*$/, "graph.js"), async: false }));
+// The Mix window of this layout: the model (no screen code), the demo song, then the drawing.
+for (const file of ["model.js", "demo.js", "route.js", "graph.js"]) document.body.appendChild(Object.assign(document.createElement("script"), { src: document.currentScript.src.replace(/ui\.js.*$/, file), async: false }));
 
 // Test hook: with #t in the address, the window title shows the last command and its
 // result, so a scripted check can read it (xdotool getwindowname) instead of a screenshot.

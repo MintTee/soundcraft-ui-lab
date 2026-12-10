@@ -24,8 +24,7 @@ Pick one in the dev tools panel on the right, or link to it with `?layout=<id>`.
 | Layout | What it is | Contributors |
 |---|---|---|
 | [`baseline`](https://minttee.github.io/soundcraft-ui-lab/?layout=baseline) | SoundCraft as it looks today (approximate) | [@MintTee](https://github.com/MintTee) |
-| [`opinionated`](https://minttee.github.io/soundcraft-ui-lab/?layout=opinionated) | No tools, context gestures, minimaps, Ctrl+K search. Each change and its reason is listed in the app (status bar, "Changes") | [@MintTee](https://github.com/MintTee) |
-| [`nodes`](https://minttee.github.io/soundcraft-ui-lab/?layout=nodes) | Opinionated, with a mixer made only of nodes and cables: any parameter can drive any other, and every node has an activity amount | [@MintTee](https://github.com/MintTee) |
+| [`opinionated`](https://minttee.github.io/soundcraft-ui-lab/?layout=opinionated) | No tools, context gestures, minimaps, Ctrl+K search, and a mixer made only of nodes and cables. Each change and its reason is listed in the app (status bar, "Changes") | [@MintTee](https://github.com/MintTee) |
 
 ## Add your own
 

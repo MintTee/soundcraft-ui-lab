@@ -6,5 +6,4 @@
 window.SC_LAYOUTS = [
   { id: "baseline", name: "Baseline (today's UI)", by: ["MintTee"] },
   { id: "opinionated", name: "SoundCraft Opinionated", by: ["MintTee"] },
-  { id: "nodes", name: "SoundCraft Nodes", by: ["MintTee"] },
 ];
