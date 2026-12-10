@@ -296,8 +296,8 @@ const gridSamples = () => Core.samplesPerBeat() * 4 / +S.edit.grid.split("/")[1]
 // Magnetic snapping: within REACH px, a position is pulled to a clip edge, a marker, the
 // playhead or a grid line (the Grid pill turns the grid's pull off). Ctrl moves freely.
 const REACH = 8;
-let FREE = false;
-for (const type of ["mousedown", "mousemove", "mouseup", "dragover", "drop"]) addEventListener(type, (e) => { FREE = e.ctrlKey || e.metaKey; }, true);
+let FREE = false, SHIFT = false;
+for (const type of ["mousedown", "mousemove", "mouseup", "dragover", "drop", "keydown", "keyup"]) addEventListener(type, (e) => { FREE = e.ctrlKey || e.metaKey; SHIFT = e.shiftKey; }, true);
 const gridReach = () => Math.min(REACH * S.view.samplesPerPx, gridSamples() / 3); // never every position
 function magnets(skip) {
   const out = [0, S.transport.playhead, ...S.session.markers.map((m) => m.start)];
@@ -536,7 +536,7 @@ function laneDown(e, t, lane) {
   let scroller = $("#tracks-scroll");
   const view0 = [V.scrollX, scroller.scrollTop];
   let moved = false, by = 0, shift = 0, ok = true, restY = 0;
-  let insert = null; // {at, track, tracks} while the pointer is on a joint
+  let insert = null, lastEv = null; // insert: {at, side, tracks} while Shift pushes
   let els = moving ? moving.map((id) => document.querySelector(`.clip[data-clip="${id}"]`)) : [];
   const first = moving ? Core.findClip(moving[0]) : null;
   dragging = true;
@@ -563,6 +563,7 @@ function laneDown(e, t, lane) {
     pan.track(ev); drag(ev);
   };
   const drag = (ev) => {
+    lastEv = ev;
     // Past an edge, the drag follows what is visible there.
     const a = area(), p = { clientX: Math.min(a.right, Math.max(a.left, ev.clientX)), clientY: Math.min(a.bottom - 1, Math.max(a.top, ev.clientY)) };
     const at = laneAt(p, lane), row = rowAt(p.clientY);
@@ -575,19 +576,36 @@ function laneDown(e, t, lane) {
       ok = moving.every((id) => { const [ct] = Core.findClip(id), to = vis[vis.indexOf(ct) + shift]; return to && to.kind === ct.kind; });
       const rows = document.querySelectorAll("#tracks-scroll .track");
       const dy = ok ? rows[row].getBoundingClientRect().top - rows[vis.indexOf(first[0])].getBoundingClientRect().top : 0;
-      // On the joint of two clips: insert there and push what follows.
-      const px = p.clientX - lane.getBoundingClientRect().left, rest = vis[row].clips.filter((c) => !moving.includes(c.id));
-      const joint = ok && rest.find((c, i) => i && Math.abs(rest[i - 1].start + rest[i - 1].length - c.start) <= 1 && Math.abs(sx(c.start) - px) <= 10);
-      insert = null;
-      if (joint) {
-        by = joint.start - from;
-        const dest = moving.map((id) => vis[vis.indexOf(Core.findClip(id)[0]) + shift].id);
-        insert = { at: joint.start, tracks: withGroups(dest) };
+      // Over the start or end of a clip (its outer quarter): land flush before or after it.
+      // Shift also moves the clips on that side out of the way. Ctrl: none of this.
+      const px = p.clientX - lane.getBoundingClientRect().left;
+      let spot = null;
+      if (ok && !FREE) for (const c of vis[row].clips) {
+        if (moving.includes(c.id)) continue;
+        const l = sx(c.start), r = sx(c.start + c.length), zone = Math.min((r - l) / 4, 40);
+        if (px >= l && px < r && (px - l < zone || r - px <= zone)) spot = { c, side: px - l < zone ? "start" : "end" };
       }
-      showInsert(insert, to - from, moving);
+      insert = null;
+      let note = "", room = null;
+      const dest = moving.map((id) => vis[vis.indexOf(Core.findClip(id)[0]) + shift]);
+      if (spot) {
+        const edge = spot.side === "start" ? spot.c.start : spot.c.start + spot.c.length;
+        by = Math.max(spot.side === "start" ? edge - to : edge - from, -from);
+        note = `${spot.side === "start" ? "Before" : "After"} ${spot.c.name}`;
+        if (SHIFT) {
+          const tracks = withGroups(dest.map((t) => t.id));
+          room = Core.roomFor(S.session.tracks.filter((t) => tracks.includes(t.id)), moving, edge, spot.side, to - from);
+          insert = { at: edge, side: spot.side, tracks };
+          by = room.pos - from;
+          if (room.need) note += room.dir > 0 ? ", push right" : ", push left";
+        } else note += " (Shift: make room)";
+        note += " · ";
+      }
+      showInsert(insert, room, moving);
+      showCovered(ok && !insert ? moving.map((id, i) => ({ track: dest[i].id, c: Core.findClip(id)[1] })) : [], by, moving);
       els.forEach((el) => { el.style.transform = `translate(${by / S.view.samplesPerPx}px, ${dy}px)`; el.classList.toggle("bad", !ok); });
       lane.style.cursor = "grabbing";
-      showPos(ev, (insert ? "Insert at " : "") + posText(from + by));
+      showPos(ev, note + posText(from + by));
     } else {
       const lo = Math.min(row0, row), hi = Math.max(row0, row);
       const a1 = snap(Math.min(at0, at)), b1 = snap(Math.max(at0, at));
@@ -597,12 +615,13 @@ function laneDown(e, t, lane) {
     }
   };
   const end = (commit) => {
-    removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true);
+    removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true); removeEventListener("keyup", key, true);
     dragging = false;
     pan.stop();
     scroller.classList.remove("moving");
     els.forEach((el) => { el.style.transform = ""; el.classList.remove("bad"); });
     showInsert(null);
+    showCovered([]);
     if (!commit) {
       S.edit.selectedTracks = new Set(before.tracks); S.edit.selection = before.sel; S.edit.selectedClips = before.clips;
       V.scrollX = view0[0]; V.scrollY = view0[1];
@@ -614,9 +633,9 @@ function laneDown(e, t, lane) {
       else selectRange([t.id], snap(at0), snap(at0), "timeline");
     } else if (moving) {
       if (!ok) shift = 0;
-      if (by === 0 && shift === 0 && !insert) return render();
+      if (by === 0 && shift === 0 && !insert?.tracks) return render();
       const dest = shift ? { track: vis[vis.indexOf(first[0]) + shift].id } : {};
-      const r = insert ? d("edit.insert_clips", { clips: moving, at: insert.at, tracks: insert.tracks, ...dest }, "timeline, on a joint")
+      const r = insert ? d("edit.insert_clips", { clips: moving, ...insert, ...dest }, "timeline, Shift on a clip end")
         : d("edit.move_clips", { clips: moving, by, ...dest }, "timeline");
       if (r.ok === false) return render();
       const spans = moving.map((id) => Core.findClip(id));
@@ -627,11 +646,15 @@ function laneDown(e, t, lane) {
     }
   };
   const up = () => end(true);
-  const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
-  addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
+  const key = (ev) => {
+    if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); return end(false); }
+    // Shift or Ctrl pressed or released with the pointer still.
+    if ((ev.key === "Shift" || ev.key === "Control") && moved && moving) drag(lastEv);
+  };
+  addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true); addEventListener("keyup", key, true);
 }
-// The insert bar on each pushed track, with the clips after it stepping aside.
-function showInsert(ins, len, moving) {
+// The insert bar on each pushed track, with the clips on that side stepping aside.
+function showInsert(ins, room, moving) {
   document.querySelectorAll(".insert-bar").forEach((x) => x.remove());
   document.querySelectorAll("#tracks-scroll .clip.pushed").forEach((el) => { el.classList.remove("pushed"); el.style.transform = ""; });
   if (!ins) return;
@@ -640,9 +663,21 @@ function showInsert(ins, len, moving) {
     if (!lane) continue;
     lane.append(h("div", { cls: "insert-bar", style: { left: sx(ins.at) + "px" } }));
     for (const c of S.session.tracks.find((t) => t.id === id).clips) {
-      if (moving.includes(c.id) || c.start < ins.at) continue;
+      if (!room.need || moving.includes(c.id) || (room.dir > 0 ? c.start < ins.at : c.start >= ins.at)) continue;
       const el = lane.querySelector(`.clip[data-clip="${c.id}"]`);
-      el.classList.add("pushed"); el.style.transform = `translateX(${len / S.view.samplesPerPx}px)`;
+      el.classList.add("pushed"); el.style.transform = `translateX(${room.dir * room.need / S.view.samplesPerPx}px)`;
+    }
+  }
+}
+// Hatch what a plain drop would overwrite. `placed`: the moving clips and their target tracks.
+function showCovered(placed, by, moving) {
+  document.querySelectorAll(".covered").forEach((x) => x.remove());
+  for (const { track, c } of placed) {
+    const lane = document.querySelector(`#tracks-scroll .track[data-track="${track}"] .lane`);
+    for (const o of S.session.tracks.find((t) => t.id === track).clips) {
+      const a = Math.max(o.start, c.start + by), b = Math.min(o.start + o.length, c.start + by + c.length);
+      if (!lane || moving.includes(o.id) || b <= a) continue;
+      lane.append(h("div", { cls: "covered", style: { left: sx(a) + "px", width: (b - a) / S.view.samplesPerPx + "px" } }));
     }
   }
 }

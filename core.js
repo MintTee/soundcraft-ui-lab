@@ -70,6 +70,18 @@ const Core = (() => {
     state.dirty = true;
   }
 
+  // Where a block of `len` lands next to `at`, and how far the clips on that side must move.
+  // Before a start, earlier clips go left; if they would pass zero, the later ones go right.
+  function roomFor(tracks, moving, at, side, len) {
+    const others = tracks.flatMap((t) => t.clips.filter((c) => !moving.includes(c.id)));
+    const next = Math.min(Infinity, ...others.filter((c) => c.start + c.length > at).map((c) => Math.max(at, c.start)));
+    if (side === "end") return { pos: at, dir: 1, need: Math.max(0, at + len - next) };
+    const before = others.filter((c) => c.start < at);
+    const prevEnd = Math.max(0, ...before.map((c) => Math.min(at, c.start + c.length)));
+    const pos = at - len, need = Math.max(0, prevEnd - pos);
+    if (pos >= 0 && Math.min(Infinity, ...before.map((c) => c.start)) >= need) return { pos, dir: -1, need };
+    return { pos: prevEnd, dir: 1, need: Math.max(0, prevEnd + len - at) };
+  }
   // Cut the clip that straddles `at` in two.
   function splitAt(t, at) {
     const c = t.clips.find((x) => x.start < at && x.start + x.length > at);
@@ -135,8 +147,9 @@ const Core = (() => {
       dest.forEach(([, , to]) => to.clips.sort((a, b) => a.start - b.start));
       return { clips: ids, by, track: dest[0][2].id };
     },
-    // Demo only: drop clips at `at` and push what follows. `tracks` are further tracks (a group)
-    // to push by the same amount, so they stay in time.
+    // Demo only: put clips after a clip's end (side "end") or before a clip's start (side
+    // "start") and move the clips on that side out of the way. `tracks` are further tracks (a
+    // group) that move by the same amount, so they stay in time.
     "edit.insert_clips": (p = {}) => {
       const items = (p.clips || []).map(findClip).filter(Boolean);
       if (!items.length) return { ok: false, note: "no clips" };
@@ -146,15 +159,19 @@ const Core = (() => {
       if (dest.some(([t, , to]) => !to || to.kind !== t.kind)) return { ok: false, note: "no track of the same kind there" };
       const at = Math.max(0, Math.round(p.at)), from = Math.min(...items.map(([, c]) => c.start));
       const len = Math.max(...items.map(([, c]) => c.start + c.length)) - from;
+      const push = [...new Set([...dest.map(([, , to]) => to), ...(p.tracks ? trackRefs(p) : [])])];
+      const room = roomFor(push, p.clips, at, p.side, len);
       snapshot("Insert Clips");
       for (const [t, c] of dest) t.clips.splice(t.clips.indexOf(c), 1);
-      const push = new Set([...dest.map(([, , to]) => to), ...(p.tracks ? trackRefs(p) : [])]);
-      for (const t of push) {
+      if (room.need) for (const t of push) {
         splitAt(t, at);
-        for (const c of t.clips) if (c.start >= at) c.start += len;
+        for (const c of t.clips) {
+          if (room.dir > 0 && c.start >= at) c.start += room.need;
+          if (room.dir < 0 && c.start < at) c.start -= room.need;
+        }
       }
-      for (const [, c, to] of dest) { c.start += at - from; to.clips.push(c); to.clips.sort((a, b) => a.start - b.start); }
-      return { clips: p.clips, at, pushed: len };
+      for (const [, c, to] of dest) { c.start += room.pos - from; to.clips.push(c); to.clips.sort((a, b) => a.start - b.start); }
+      return { clips: p.clips, at: room.pos, side: p.side, pushed: room.dir * room.need };
     },
     // {ranges: [{track, start, end}], ripple?}: delete what is in each range; ripple closes the gap.
     "edit.clear": (p = {}) => {
@@ -517,6 +534,6 @@ const Core = (() => {
     onLog: (f) => logListeners.add(f),
     registerUi: (handlers) => Object.assign(UIH, handlers),
     has: (id) => !!(H[id] || UIH[id]),
-    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources,
+    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources, roomFor,
   };
 })();
