@@ -78,7 +78,7 @@ const APP_MENU = { label: "SoundCraft", items: [
   { label: "About SoundCraft", id: "window.about" }, { label: "Check for Updates…", id: "app.checkForUpdates" },
   { label: "Preferences...", id: "setup.preferences" }, { label: "Quit", id: "app.quit", shortcut: "Cmd+Q" }] };
 // Modes this layout does not have (see changes.js): drop their menu entries.
-const GONE = new Set(["tab_to_transient", "link_timeline_edit", "link_track_edit", "mirrored_midi", "insertion_follows_playback", "keyboard_focus", "automation_follows_edit", "loop_playback"].map((x) => "options." + x).concat("edit.snap_to_grid"));
+const GONE = new Set(["tab_to_transient", "link_timeline_edit", "link_track_edit", "mirrored_midi", "insertion_follows_playback", "keyboard_focus", "automation_follows_edit", "loop_playback"].map((x) => "options." + x).concat("edit.snap_to_grid", "track.make_inactive"));
 const prune = (items) => { for (let i = items.length - 1; i >= 0; i--) if (GONE.has(items[i].id)) items.splice(i, 1); else if (items[i].items) prune(items[i].items); };
 prune([APP_MENU, ...SC_MENUS]);
 function renderMenubar() {
@@ -1262,31 +1262,38 @@ function headerButtons(t, mini) {
   return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }), canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span", { cls: "hb blank" }),
     hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute));
 }
-const AUTO = ["Off", "Read", "Touch", "Latch", "Write", "Trim"];
+// "Off" is not a mode here: it is the bypass toggle on the automation lane.
+const AUTO = ["Read", "Touch", "Latch", "Write"];
+const writes = (t) => ["Touch", "Latch", "Write"].includes(t.mixer.automation);
+const setAuto = (t, mode, src) => d("mix.automation_mode", { tracks: [t.id], mode: mode.toLowerCase() }, src);
+// Right-click on a header: acts on all selected tracks when the clicked one is among them.
+function trackMenu(e, t) {
+  e.preventDefault(); closeMenus(); openMenu = "dropdown";
+  const ids = S.edit.selectedTracks.has(t.id) ? [...S.edit.selectedTracks] : [t.id], n = ids.length > 1 ? ` ${ids.length} Tracks` : "";
+  const run = (label, id, p = {}) => ({ label, on: false, run: () => d(id, { tracks: ids, ...p }, "track menu") });
+  popup([run((t.frozen ? "Unfreeze" : "Freeze") + n, "track.freeze", { value: !t.frozen }),
+    ids.length > 1 ? null : { label: "Rename…", on: false, run: () => valueBox("track name", t.name, (v) => d("track.rename", { track: t.id, name: v.trim() }, "track menu")) },
+    run("Duplicate" + n, "track.duplicate"), run("Hide" + n, "track.hide", { hidden: true }), run("Delete" + n, "track.delete")].filter(Boolean), e.clientX, e.clientY, 0);
+}
 const nextAuto = (m) => AUTO[(AUTO.indexOf(m) + 1) % AUTO.length].toLowerCase();
 function trackRow(t, grid) {
   if (t.kind === "Folder") return folderRow(t, grid);
   const ht = trackHeight(t);
-  const views = t.kind === "Instrument" ? ["notes", "blocks", "volume"] : t.kind === "Audio" ? ["waveform", "blocks", "volume"] : ["volume", "pan", "mute"];
-  // The header shows more as the track grows: name; Solo and Mute; then record, input and
-  // view (MEDIUM); then automation and a meter (LARGE).
-  const head = h("div", { cls: "track-head", style: { height: ht + "px" } },
+  // The header shows more as the track grows: name and automation; Solo and Mute; then record
+  // and input (MEDIUM). A very short track draws its clips as plain blocks.
+  const head = h("div", { cls: "track-head", style: { height: ht + "px" }, oncontextmenu: (e) => trackMenu(e, t) },
     grip(t),
     h("div", { cls: "body" + (ht <= FOLDED ? " folded" : "") },
       h("div", { cls: "namerow" },
         h("div", { cls: "name", title: "Click: select. Ctrl: add or remove. Shift: range. Then Ctrl+A: all tracks", onclick: (e) => trackClick(e, t) }, t.name),
-        ht >= LARGE ? h("span", { cls: "autobtn" + (t.lanesOpen ? " on" : ""), title: "Show or hide the automation lanes (Volume, Pan)", onclick: () => d("track.automation_lanes", { tracks: [t.id] }, "track header") }, "A") : null,
-        h("span", { cls: "hidebtn", title: "Hide the track (a divider keeps its place)", onclick: () => d("track.hide", { tracks: [t.id], hidden: true }, "track header") }, "hide"),
+        t.frozen ? h("span", { cls: "frozen-mark", title: "Frozen. Right-click: unfreeze" }, "❄") : null,
+        h("span", { cls: "autobtn" + (t.lanesOpen ? " on" : "") + (writes(t) ? " armed" : ""), title: writes(t) ? `Automation is in ${t.mixer.automation.toLowerCase()}: fader moves are recorded` : "Show or hide the automation lane", onclick: () => d("track.automation_lanes", { tracks: [t.id] }, "track header") }, "A"),
         ht < SMALL ? headerButtons(t, true) : null),
-      ht >= MEDIUM ? headerButtons(t) : ht >= SMALL ? headerButtons(t, true) : null,
-      ht >= MEDIUM ? h("div", { cls: "dd", onclick: (ev) => choose(ev, views, t.view, (v) => d("track.view", { tracks: [t.id], view: v }, "track header")) }, t.view) : null,
-      ht >= LARGE ? h("div", { cls: "dyn" }, h("span", { cls: "dd", style: { flex: "0 0 18px", padding: 0 }, onclick: () => d("demo.stub", { title: "Track menu" }, "track header") }, "✱"),
-        h("span", { cls: "dd", onclick: () => d("demo.stub", { title: "Elastic audio menu" }, "track header") }, "dyn"),
-        h("span", { cls: "dd green", onclick: (ev) => choose(ev, AUTO, t.mixer.automation, (v) => d("mix.automation_mode", { tracks: [t.id], mode: v.toLowerCase() }, "track header"), (v) => v.toLowerCase()) }, t.mixer.automation.toLowerCase())) : null));
+      ht >= MEDIUM ? headerButtons(t) : ht >= SMALL ? headerButtons(t, true) : null));
   head.append(h("div", { cls: "hmeter", "data-track": t.id, title: `Level, ${meterMode()[1]} (fake)` }, h("i")));
   const sel = S.edit.selection;
   const lane = h("div", { cls: "lane", style: { height: ht + "px" } }, ...grid.map((g) => g.cloneNode()));
-  if (t.view === "volume" || !t.clips.length) {
+  if (!t.clips.length) {
     const y = 0.3 + (-t.mixer.volume / 60) * 0.7;
     lane.append(h("span", { cls: "autolabel" }, t.view), h("div", { cls: "auto-line", style: { top: y * ht + "px" } }));
   } else {
@@ -1332,7 +1339,7 @@ function trackRow(t, grid) {
     head.style.boxShadow = `inset 4px 0 0 ${rgb(f.color)}`;
     head.querySelector(".namerow").append(h("span", { cls: "hidebtn", title: `Take out of ${f.name}`, onclick: () => d("track.remove_from_folder", { tracks: [t.id] }, "track header") }, "out"));
   }
-  return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : "") + (f ? " member" : ""), "data-track": t.id }, head, lane,
+  return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : "") + (f ? " member" : "") + (t.frozen ? " frozen" : "") + (ht < SMALL ? " short" : ""), "data-track": t.id }, head, lane,
     h("div", { cls: "resize", title: "Drag to resize; all selected tracks follow. Smallest = folded. Double-click: fit. F: fit all", onmousedown: (e) => resizeDown(e, t) }));
 }
 
@@ -1446,7 +1453,7 @@ function renderBottom() {
 // its middle. Gestures: click the line to add a point; drag a point; drag a segment up/down;
 // drag the middle handle to bend; double-click or Alt-click a point to delete it. In an
 // automation lane, a drag on empty space draws freehand. One commit per gesture.
-const CURVES = { tempo: { lo: 40, hi: 220 }, volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
+const CURVES = { mute: { lo: 0, hi: 1, unit: "", name: "Mute" }, tempo: { lo: 40, hi: 220 }, volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
 const SVGNS = "http://www.w3.org/2000/svg";
 function curveAt(pts, t, def, span) {
   if (!pts.length) return def;
@@ -1466,7 +1473,8 @@ function makeCurve(o) {
   svg.setAttribute("class", "curve " + o.kind);
   const draw = (pts) => {
     let dd = "";
-    for (let x = 0; x <= o.width + 3; x += 3) dd += `${dd ? "L" : "M"}${x},${y(at(pts, o.toT(x))).toFixed(1)}`;
+    const step = o.kind === "mute" ? Math.round : (v) => v; // mute is on or off
+    for (let x = 0; x <= o.width + 3; x += 3) dd += `${dd ? "L" : "M"}${x},${y(step(at(pts, o.toT(x)))).toFixed(1)}`;
     const marks = pts.map((p) => `<circle class="pt" cx="${o.toX(p.t)}" cy="${y(p.v)}" r="3"/>`).join("")
       + pts.slice(0, -1).map((p, i) => { const m = (p.t + pts[i + 1].t) / 2; return `<circle class="bend" cx="${o.toX(m)}" cy="${y(at(pts, m))}" r="2.5"/>`; }).join("");
     svg.innerHTML = `<path d="${dd}"/>${marks}`;
@@ -1535,19 +1543,23 @@ function addGainCurve(el, t, c) {
     commit: (pts, label) => d("clip.gain_set", { clip: c.id, points: pts, label }, "clip gain") });
 }
 // Automation lanes under a track ("A" on its header): Volume and Pan.
+// One lane under the track, with the parameter, the mode and a bypass on its head.
+const LANE_PARAM = new Map(); // track id -> shown parameter
 function autoRows(t, grid) {
-  return ["volume", "pan"].map((param) => {
-    const k = CURVES[param], def = param === "volume" ? t.mixer.volume : Math.round((t.mixer.pan[0] || 0) * 100);
-    const lane = h("div", { cls: "lane auto-lane" }, ...grid.map((g) => g.cloneNode()));
-    lane._make = () => {
-      const pts = (t.auto && t.auto[param]) || [];
-      const cv = makeCurve({ host: lane, kind: param, pts, def, top: 4, h: lane.clientHeight - 8, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
-        t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param, points: p, label }, "automation lane") });
-      lane.onmousedown = (e) => { if (e.button !== 0) return; const r = lane.getBoundingClientRect(), x = e.clientX - r.left, yy = e.clientY - r.top; cv.down(e, x, yy, cv.hit(x, yy)); };
-      lane.onmousemove = (e) => { const r = lane.getBoundingClientRect(), hh = cv.hit(e.clientX - r.left, e.clientY - r.top); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
-    };
-    return h("div", { cls: "auto-row" }, h("div", { cls: "auto-head" }, h("span", {}, k.name), h("span", { cls: "auto-val" }, `${def}${k.unit}`)), lane);
-  });
+  const param = LANE_PARAM.get(t.id) || "volume", k = CURVES[param], off = t.mixer.automation === "Off";
+  const def = param === "volume" ? t.mixer.volume : param === "pan" ? Math.round((t.mixer.pan[0] || 0) * 100) : +!!t.mixer.mute;
+  const lane = h("div", { cls: "lane auto-lane" + (off ? " bypassed" : "") }, ...grid.map((g) => g.cloneNode()));
+  lane._make = () => {
+    const pts = (t.auto && t.auto[param]) || [];
+    const cv = makeCurve({ host: lane, kind: param, pts, def, top: 4, h: lane.clientHeight - 8, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
+      t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param, points: param === "mute" ? p.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : p, label }, "automation lane") });
+    lane.onmousedown = (e) => { if (e.button !== 0) return; const r = lane.getBoundingClientRect(), x = e.clientX - r.left, yy = e.clientY - r.top; cv.down(e, x, yy, cv.hit(x, yy)); };
+    lane.onmousemove = (e) => { const r = lane.getBoundingClientRect(), hh = cv.hit(e.clientX - r.left, e.clientY - r.top); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
+  };
+  return [h("div", { cls: "auto-row" }, h("div", { cls: "auto-head" },
+    h("span", { cls: "dd", title: `Parameter (now ${def}${k.unit})`, onclick: (ev) => choose(ev, ["volume", "pan", "mute"], param, (v) => { LANE_PARAM.set(t.id, v); render(); }, (v) => CURVES[v].name) }, k.name),
+    h("span", { cls: "dd" + (writes(t) ? " armed" : " green"), title: "Automation mode", onclick: (ev) => choose(ev, AUTO, t.mixer.automation, (v) => setAuto(t, v, "automation lane"), (v) => v.toLowerCase()) }, off ? "read" : t.mixer.automation.toLowerCase()),
+    h("span", { cls: "hb bypass" + (off ? " on" : ""), title: "Bypass automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation lane") }, "⏻")), lane)];
 }
 const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane").forEach((l) => l._make && l._make());
 
@@ -2089,7 +2101,8 @@ function strip(t) {
     h("div", { cls: "box io" }, h("div", { cls: "bt" }, "I / O"),
       k !== "Master" ? h("div", { cls: "dd", onclick: () => d("demo.stub", { title: `Input of ${t.name}` }, "mix strip") }, m.input === "None" || !m.input ? "All MIDI" : m.input) : null,
       h("div", { cls: "dd", onclick: () => d("demo.stub", { title: `Output of ${t.name}` }, "mix strip") }, m.output),
-      h("div", { cls: "dd green", onclick: (ev) => choose(ev, AUTO, m.automation, (v) => d("mix.automation_mode", { tracks: [t.id], mode: v.toLowerCase() }, "mix strip"), (v) => v.toLowerCase()) }, "auto " + m.automation.toLowerCase())),
+      h("div", { cls: "dd green", onclick: (ev) => choose(ev, AUTO, m.automation, (v) => setAuto(t, v, "mix strip"), (v) => v.toLowerCase()) }, m.automation === "Off" ? "auto bypassed" : "auto " + m.automation.toLowerCase()),
+      k !== "Master" ? h("div", { cls: "dd" + (t.frozen ? " frozen-mark" : ""), title: "Render the track with its plug-ins to save CPU", onclick: () => d("track.freeze", { tracks: [t.id] }, "mix strip") }, t.frozen ? "❄ frozen" : "freeze") : null),
     h("div", { cls: "dd", style: { fontWeight: 400, color: "var(--text-dim)" }, onclick: () => d("demo.stub", { title: "Mix group" }, "mix strip") }, "no group"),
     h("div", { cls: "knobs" }, ...m.pan.map((_, i) => knob(t, i))),
     h("div", { cls: "sbtns" }, canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span"), canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span"),

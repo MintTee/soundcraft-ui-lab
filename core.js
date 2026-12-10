@@ -384,6 +384,38 @@ const Core = (() => {
       trackRefs(p).forEach((t) => { t.mixer.automation = cap(p.mode); });
       return { mode: p.mode };
     },
+    "track.freeze": (p) => {
+      const ts = trackRefs(p), on = p.value ?? !ts.every((t) => t.frozen);
+      snapshot(on ? "Freeze" : "Unfreeze");
+      ts.forEach((t) => { t.frozen = on; });
+      return { frozen: on };
+    },
+    "track.rename": (p) => {
+      const t = state.session.tracks.find((x) => x.id === p.track);
+      if (!t || !p.name) return { ok: false, note: "a track and a name are required" };
+      snapshot("Rename Track"); t.name = p.name;
+      return { name: t.name };
+    },
+    "track.duplicate": (p) => {
+      const ts = trackRefs(p), all = state.session.tracks;
+      snapshot("Duplicate Track");
+      let tid = Math.max(...all.map((t) => t.id)) + 1, cid = Math.max(0, ...all.flatMap((t) => t.clips.map((c) => c.id))) + 1;
+      const made = ts.map((t) => {
+        const copy = JSON.parse(JSON.stringify(t));
+        copy.id = tid++; copy.name = t.name + ".dup"; copy.clips.forEach((c) => { c.id = cid++; });
+        all.splice(all.indexOf(t) + 1, 0, copy);
+        return copy.id;
+      });
+      state.edit.selectedTracks = new Set(made);
+      return { tracks: made };
+    },
+    "track.delete": (p) => {
+      const gone = new Set(trackRefs(p).map((t) => t.id));
+      snapshot("Delete Track");
+      state.session.tracks = state.session.tracks.filter((t) => !gone.has(t.id));
+      state.edit.selectedTracks = new Set(); state.edit.selectedClips = new Set();
+      return { deleted: gone.size };
+    },
     "track.view": (p) => { trackRefs(p).forEach((t) => { t.view = p.view; }); return { view: p.view }; },
     "track.hide": (p) => {
       trackRefs(p).forEach((t) => { t.hidden = p.hidden ?? !t.hidden; });

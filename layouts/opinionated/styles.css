@@ -188,6 +188,13 @@ button { font: inherit; color: inherit; }
 .clip.curve-hot .curve path { stroke: #ffd27f; stroke-width: 2; } .clip.curve-hot .curve .bend { opacity: 1; }
 .auto-row { display: grid; grid-template-columns: var(--header-w) 1fr; height: 40px; border-bottom: 1px solid #1a1a1a; }
 .auto-head { display: flex; justify-content: space-between; align-items: center; padding: 0 8px 0 18px; background: #262a2f; font-size: 11px; color: var(--text-dim); }
+.auto-head .dd { cursor: pointer; } .auto-head .bypass { cursor: pointer; }
+.auto-head .bypass.on { background: #c9a227; color: #000; }
+.auto-lane.bypassed .curve { opacity: .3; }
+.track-head .autobtn.armed, .track-head .autobtn.on.armed, .auto-head .dd.armed { background: #b03030; border-color: #ff6b5e; color: #fff; }
+.frozen-mark { color: #8fd4ff; flex: none; }
+.track.frozen .lane .clip { opacity: .55; pointer-events: none; }
+.track.short .lane .clip canvas { display: none; }
 .auto-lane { height: 40px; background: #1d2024; cursor: crosshair; }
 .auto-lane .curve path { stroke: #7fd0ff; stroke-width: 1.5; } .auto-lane .curve .pt { fill: #7fd0ff; } .auto-lane .curve .bend { stroke: #7fd0ff; opacity: 0.7; }
 .track-head .autobtn { flex: none; font-size: 9px; font-weight: 700; width: 13px; text-align: center; border: 1px solid #555; border-radius: 2px; color: var(--text-dim); cursor: pointer; }
@@ -231,7 +238,6 @@ button { font: inherit; color: inherit; }
 .dd { background: #3a3a3a; border: 1px solid #555; border-radius: 2px; font-size: 11px; font-weight: 700; text-align: center; position: relative; cursor: pointer; padding: 0 12px; }
 .dd::after { content: "▾"; position: absolute; right: 3px; font-size: 9px; }
 .dd.green { color: var(--lcd); }
-.dyn { display: flex; gap: 3px; } .dyn .dd { flex: 1; }
 .lane { position: relative; overflow: hidden; background: var(--timeline); cursor: text; }
 .track-head .strip.grip { width: 12px; justify-content: center; cursor: grab; font-size: 10px; user-select: none; }
 .hmeter { width: 5px; flex: none; margin: 3px 3px 3px 0; background: #14210f; display: flex; flex-direction: column; justify-content: flex-end; }
