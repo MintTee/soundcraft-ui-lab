@@ -995,10 +995,31 @@ function drawClips() {
 function midiTrack() {
   return S.session.tracks.find((t) => S.edit.selectedTracks.has(t.id) && t.kind === "Instrument") || S.session.tracks.find((t) => t.kind === "Instrument");
 }
+// Drag the top edge of the bottom panel to share the height with the Edit window.
+// Double-click restores the default; Escape cancels the drag.
+const clampBottom = (px) => Math.round(Math.max(120, Math.min(px, $("#bottom").parentElement.clientHeight - 140)));
+function splitDown(e) {
+  if (e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.detail === 2) { V.bottomH = null; return render(); }
+  const y0 = e.clientY, h0 = $("#bottom").offsetHeight, before = V.bottomH;
+  const move = (ev) => { if (Math.abs(ev.clientY - y0) < 3 && V.bottomH === before) return; V.bottomH = clampBottom(h0 + y0 - ev.clientY); render(); };
+  const end = (commit) => {
+    removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true);
+    document.body.style.cursor = "";
+    if (!commit) { V.bottomH = before; render(); }
+  };
+  const up = () => end(true);
+  const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
+  document.body.style.cursor = "ns-resize";
+  addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
+}
 function renderBottom() {
   const el = $("#bottom");
   el.classList.toggle("closed", !V.bottom || V.window === "mix");
   if (!V.bottom) return;
+  el.style.height = V.bottomH && V.window !== "mix" ? clampBottom(V.bottomH) + "px" : "";
+  const split = h("div", { cls: "split", title: "Drag to resize, double-click to reset", onmousedown: splitDown });
   const title = { midi: "MIDI Editor", memory: "Memory Locations", history: "Undo History", files: "Files" }[V.bottom];
   let tools, content;
   if (V.bottom === "midi") {
@@ -1035,7 +1056,7 @@ function renderBottom() {
   const view = V.bottom === "midi" ? [nameToggles("notes", "Notes"), nameToggles("keys", "Keys"),
     h("button", { cls: "tbtn", title: "Play or stop this clip only (Space in the editor)", onclick: togglePlayClip }, S.transport.playing && MX.solo !== null ? "■ Stop" : "▶ This clip"),
 h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")] : [];
-  el.replaceChildren(h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title), h("div", { cls: "mtools viewtools" }, ...view)), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
+  el.replaceChildren(split, h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title), h("div", { cls: "mtools viewtools" }, ...view)), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
 }
 // ---- Curves without a tool: clip gain lines and automation lanes ----

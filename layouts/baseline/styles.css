@@ -185,6 +185,9 @@ button { font: inherit; color: inherit; }
 /* ---- bottom dock ---- */
 .bottom { background: var(--panel); border-top: 1px solid var(--line); display: grid; grid-template-rows: 30px 26px 1fr; height: 370px; min-height: 0; }
 .bottom.closed { display: none; }
+.bottom { position: relative; }
+.bottom .split { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; z-index: 20; }
+.bottom .split:hover { background: #8cc4ff66; }
 .bottom .doctab { align-self: end; margin-left: 12px; padding: 5px 12px; background: var(--panel-2); border-radius: 4px 4px 0 0; width: max-content; }
 .bottom .mtools { display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; background: #222; }
 .bottom .mtools b { font-size: 12px; letter-spacing: .5px; }
