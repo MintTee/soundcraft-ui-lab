@@ -295,10 +295,10 @@ function renderEdit() {
   mmTracks = minimap(true, trackMap, "Tracks: drag the box to scroll, its edges to resize all tracks, wheel to resize");
   el.classList.add("has-master");
   const strip = h("div", { cls: "sections" });
-  el.replaceChildren(masterMeter(), rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), h("div", { cls: "mmcol" }, strip, mmTime)), mmTracks);
+  el.replaceChildren(masterMeter(), rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), h("div", { cls: "mmcol" }, mmTime, strip)), mmTracks);
   const total = timeMap.get().total, ms = S.session.markers;
-  strip.append(...ms.map((m, i) => h("div", { cls: "section s" + (i % 4), title: m.name + ". Click: go there. Double-click: select the section",
-    style: { left: m.start / total * 100 + "%", width: ((ms[i + 1]?.start ?? Core.sessionEnd()) - m.start) / total * 100 + "%" },
+  strip.append(...ms.map((m, i) => h("div", { cls: "section", title: m.name + ". Click: go there. Double-click: select the section",
+    style: { left: m.start / total * 100 + "%", width: `calc(${((ms[i + 1]?.start ?? Core.sessionEnd()) - m.start) / total * 100}% - 3px)` },
     onmousedown: (e) => {
       if (e.button !== 0) return;
       if (e.detail === 2) return selectSection(m, false);

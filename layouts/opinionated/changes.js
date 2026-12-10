@@ -96,7 +96,7 @@ window.SC_CHANGES = [
     detail: "The master level is a tall strip left of the track headers, with a clip light that stays on until clicked. Every track header has its meter. Levels here are faked from the demo waveforms and notes.",
     reason: "A tall meter is much easier to read than a small one in the toolbar." },
   { area: "Rulers", title: "One ruler: bars with section names",
-    detail: "One Bars|Beats ruler carries the song markers as flags (click: go, drag: move, double-click: select the section, right-click: rename or delete). The overview shows them as coloured sections. Min:Secs, samples, timecode and feet+frames are one clock under the counter: click it to switch. A timecode ruler is in the ruler's right-click menu.",
+    detail: "One Bars|Beats ruler carries the song markers as flags (click: go, drag: move, double-click: select the section, right-click: rename or delete). A strip under the overview shows them as named brackets. Min:Secs, samples, timecode and feet+frames are one clock under the counter: click it to switch. A timecode ruler is in the ruler's right-click menu.",
     reason: "Five rulers, most of them empty lines, were not understood at a glance. Four of the units are the same clock." },
   { area: "Rulers", title: "Song lane for tempo, meter, key and chords",
     detail: "Hidden until you click tempo or meter in the toolbar. Tempo is a curve edited like automation; time signatures, keys and chords are flags on bar lines (right-click to add). In this demo only the first tempo and meter move the bar lines.",
