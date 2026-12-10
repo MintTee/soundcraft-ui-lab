@@ -21,7 +21,8 @@ const Mixer = (() => {
     pan: { name: "Pan", ins: ["in"], out: "sound", acts: true, params: { pan: 0 }, primary: "pan" },
     mute: { name: "Mute", ins: ["in"], out: "sound", acts: true, params: { muted: 0 }, primary: "muted" },
     polarity: { name: "Polarity", ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
-    mic: { name: "Demo microphone", ins: [], out: "sound", params: {} },
+    monitor: { name: "Input Monitor", ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
+    mic: { name: "Dev Microphone", ins: [], out: "sound", params: {} },
     device: { name: "MIDI device", ins: [], out: "notes", params: {} },
     instrument: { name: "Instrument", ins: ["in"], takes: "notes", out: "sound", acts: true, params: {}, primary: "amount" },
     plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
@@ -39,8 +40,8 @@ const Mixer = (() => {
   const rootOf = (trackId) => g().nodes.find((n) => n.track === trackId);
   // Three kinds of signal: notes, sound and control. An instrument track sends notes.
   const notesTrack = (t) => t?.kind === "Instrument" || t?.kind === "Midi";
-  const outOf = (n) => (n.type === "track" && notesTrack(trackOf(n)) ? "notes" : n.type === "master" ? "sound" : TYPES[n.type].out); // the Master feeds its own line
-  const inOf = (n) => (TYPES[n.type].ins.length ? (n.type === "track" ? outOf(n) : TYPES[n.type].takes || "sound") : null);
+  const outOf = (n) => (n.type === "track" && notesTrack(trackOf(n)) ? "notes" : n.type === "master" ? "sound" : n.type === "monitor" ? n.signal : TYPES[n.type].out); // the Master feeds its own line
+  const inOf = (n) => (TYPES[n.type].ins.length ? (n.type === "track" || n.type === "monitor" ? outOf(n) : TYPES[n.type].takes || "sound") : null);
   const isNotes = (c) => !c.param && outOf(node(c.from)) === "notes";
   const fits = (a, b) => !!outOf(a) && outOf(a) === inOf(b);
   // soundIn and soundOut are what flows along a line: note cables too.
@@ -142,9 +143,10 @@ const Mixer = (() => {
       if (n.type === "device") l = n.held.length ? 0.8 : 0;
       else if (n.type === "mic") l = n.active ? 0.6 : 0;
       else if (n.type === "track") {
-        const t = trackOf(n), clips = source(t), input = t.mixer.inputMon ? port("in") : 0;
+        const t = trackOf(n), clips = source(t), input = port("in");
         l = notesTrack(t) ? Math.max(clips, input) : Math.hypot(clips, input);
       }
+      else if (n.type === "monitor") l = port("in") * (n.signal === "notes" ? Number(act > 0) : act);
       else if (n.type === "crossfader") { const k = value(n, "position", at) / 100 * act; l = port("a") * (1 - k) + port("b") * k; }
       else l = port("in") * (n.type === "instrument" ? act : 1);
       if (n.type === "gain") l *= 10 ** (value(n, "level", at) * act / 40);
@@ -486,6 +488,15 @@ const Mixer = (() => {
         });
       }
       if (!TYPES[p.type]) return fail("no such node type");
+      if (p.type === "monitor") {
+        const c = g().cables.find((x) => x.id === p.cable && !x.param);
+        if (!c) return fail("choose an audio or MIDI cable");
+        return step("Insert Input Monitor", () => {
+          const n = make("monitor", undefined, { signal: outOf(node(c.from)) });
+          insertOn(n, c);
+          return { node: n.id };
+        });
+      }
       // Optionally straight into a line: after a node, or into a cable.
       return step("Add Node", () => {
         const n = make(p.type, p.plugin), joins = INLINE.has(n.type) || n.type === "crossfader", c = g().cables.find((x) => x.id === p.cable && !x.param), after = node(p.after);
@@ -545,11 +556,13 @@ const Mixer = (() => {
       "graph.route": route,
       // What a device sends is playing, not editing: no undo step.
       "midi.input": receive,
-      "graph.mic_signal": (p) => {
-        const n = node(p.node);
-        if (n?.type !== "mic") return fail("no such microphone");
-        n.active = !n.active;
-        return { active: n.active };
+      "graph.mic_input": (p) => {
+        let n = g().nodes.find((x) => x.type === "mic");
+        const created = !n;
+        if (!n) n = make("mic");
+        n.unplugged = !p.plugged;
+        n.active = p.plugged && p.active;
+        return { node: n.id, created };
       },
       "midi.rename": (p) => { const n = node(p.node); return n?.type === "device" ? step("Rename Control", () => { n.names[p.key] = p.name; remember(n); }) : fail("not a device"); },
       "midi.reorder": (p) => {

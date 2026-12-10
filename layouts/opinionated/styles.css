@@ -632,7 +632,7 @@ button { font: inherit; color: inherit; }
 .gnode.off .ghead { opacity: .4; text-decoration: line-through; }
 .gnode .gfoot { display: flex; align-items: center; gap: 3px; }
 .gnode .hb { width: 18px; height: 14px; font-size: 9px; }
-.t-mic .gfoot .hb { width: auto; padding: 0 5px; }
+.gworld > .gnode.t-mic.unplugged { opacity: .45; border-style: dashed; }
 .gnode .hb.solo:not(.on), .gnode .hb.mute:not(.on) { color: #c4c8cf; border-color: #ffffff38; background: #0004; }
 .gnode .gparams { display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 0; }
 .gnode .gparam { margin: 0; white-space: nowrap; cursor: pointer; }

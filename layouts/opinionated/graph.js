@@ -53,7 +53,7 @@ function openNode(n) {
 
 // ---------------- rows: nodes in line sit side by side, without a cable ----------------
 const SNAP = 5; // the gap between them, bridged by a short tick
-const snapped = (c) => !c.param && !c.branch && !c.mute && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.node(c.from).type !== "device" && (M.soundIn(c.to).length === 1 || M.node(c.to).type === "instrument");
+const snapped = (c) => !c.param && !c.branch && !c.mute && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.node(c.to).type !== "monitor" && M.node(c.from).type !== "device" && (M.soundIn(c.to).length === 1 || M.node(c.to).type === "instrument");
 const nextOf = (id) => { const c = M.mainOut(id); return c && snapped(c) ? c.to : null; };
 const rowFrom = (id) => { const ids = [id]; for (let x = nextOf(id); x !== null; x = nextOf(x)) ids.push(x); return ids; };
 function rows() {
@@ -104,8 +104,7 @@ const SOLO = "Solo: only what passes through here. Shift-click: add to the soloe
 // Solo and Mute on tracks and buses (the Master only mutes). Other nodes have an amount bar.
 const smbOf = (n) => {
   const t = M.trackOf(n);
-  return t ? [n.type === "track" ? btn("inp", "I", t.mixer.inputMon, "Monitor live input", () => d("mix.input_monitor", { tracks: [t.id] }, "node")) : null,
-    n.type === "track" ? btn("rec", "", t.mixer.arm, "Record arm", () => d("mix.record_arm", { tracks: [t.id] }, "node")) : null,
+  return t ? [n.type === "track" ? btn("rec", "", t.mixer.arm, "Record arm", () => d("mix.record_arm", { tracks: [t.id] }, "node")) : null,
     n.type === "master" ? null : btn("solo", "S", M.soloed(n), SOLO, (e) => soloClick(e, linked(t), "node")),
     btn("mute", "M", M.muted(n), "Mute", () => d("mix.mute", { tracks: linked(t) }, "node"))] : [];
 };
@@ -126,7 +125,7 @@ function pill(n, p, cls) {
 let wheeled = null; // the amount before a run of wheel steps: what a double-click brings back
 function actBar(n) {
   return h("span", { cls: "gparam gact" + (n.amount < 100 ? " part" : "") + (M.drivers(n.id, "amount").length ? " driven" : ""), "data-node": n.id, "data-param": "amount",
-    title: "Amount. Double-click: bypass and back (Shift: every node) · drag or wheel · right-click: drive, automate, panel",
+    title: n.type === "monitor" ? "Input level · drag or wheel · double-click to mute or restore" : "Amount. Double-click: bypass and back (Shift: every node) · drag or wheel · right-click: drive, automate, panel",
     onwheel: (e) => {
       e.preventDefault(); e.stopPropagation();
       if (!wheeled || wheeled.id !== n.id || Date.now() - wheeled.at > 800) wheeled = { id: n.id, from: n.amount };
@@ -189,19 +188,21 @@ function deviceEl(n) {
     h("span", { cls: "gout notes", title: "Notes: drag onto a MIDI track or instrument", onmousedown: (e) => wireDown(e, n) }));
 }
 // A new device shows up where you are looking.
-addEventListener("sc-midi", (e) => {
-  const r = d("midi.input", e.detail, "midi");
+function showDevice(r, y) {
   if (V.window !== "mix") return;
   if (r.created && $("#center")) {
     const box = $("#center").getBoundingClientRect();
-    G.pos[r.node] = toWorld(box.left + 160, box.top + 90); // clear of the buttons along the top
+    G.pos[r.node] = toWorld(box.left + 160, box.top + y); // clear of the buttons along the top
     render();
   }
   drawMeters();
-});
+}
+addEventListener("sc-midi", (e) => showDevice(d("midi.input", e.detail, "midi"), 90));
+addEventListener("sc-mic", (e) => showDevice(d("graph.mic_input", e.detail, "dev microphone"), 160));
 
 // ---------------- nodes ----------------
 function about(n) {
+  if (n.type === "mic") return n.unplugged ? "unplugged" : n.active ? "Signal on" : null;
   if (n.type === "automation") { const c = gr().cables.find((x) => x.from === n.id && x.param); return c ? `${M.label(M.node(c.to))} ${c.param}` : "no target"; }
   if (n.type === "envelope") { const c = M.soundIn(n.id)[0]; return c ? "of " + M.label(M.owner(M.node(c.from)) || M.node(c.from)) : "no input"; }
   return null;
@@ -214,12 +215,12 @@ function nodeEl(n) {
   const shown = Object.keys(n.params).filter((p) => p !== prim && (G.open.has(n.id) || M.drivers(n.id, p).length || M.drives(n.id, p).length));
   const out = M.outOf(n), lost = [...new Set(gr().cables.filter((c) => c.to === n.id && c.param && !M.params(n).includes(c.param)).map((c) => c.param))];
   const fed = n.type === "instrument" && M.soundIn(n.id).some(M.isNotes);
-  const el = h("div", { cls: `gnode t-${n.type}` + (fed ? " fed" : "") + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.amount === 0 ? " off" : ""), "data-node": n.id,
+  const el = h("div", { cls: `gnode t-${n.type}` + (n.unplugged ? " unplugged" : "") + (fed ? " fed" : "") + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.amount === 0 ? " off" : ""), "data-node": n.id,
     onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
     ...type.ins.map((port) => h("span", { cls: "gin" + (type.ins.length > 1 ? " " + port : "") + (M.inOf(n) === "notes" ? " notes" : ""), "data-port": port, title: n.type === "track" ? (M.inOf(n) === "notes" ? "MIDI input" : "Audio input") : M.inOf(n) === "notes" ? "Notes in" : type.ins.length > 1 ? "Input " + port.toUpperCase() : "Input" })),
     h("div", { cls: "ghead" }, n.type === "bus" || n.type === "master" ? h("b", { cls: "gsigma", title: "Adds its inputs" }, "Σ") : null, h("span", { cls: "gname" }, M.label(n)),
       sub ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null),
-    h("div", { cls: "gfoot" }, ...(n.type === "mic" ? [btn("inp", n.active ? "Signal on" : "Signal off", n.active, "Toggle simulated microphone signal", () => d("graph.mic_signal", { node: n.id }, "node"))] : type.acts ? [actBar(n)] : smbOf(n))),
+    h("div", { cls: "gfoot" }, ...(n.type === "monitor" ? [btn("inp", "I", n.amount > 0, "Toggle input monitoring", () => toggle([n], "node")), M.outOf(n) === "sound" ? actBar(n) : null] : type.acts ? [actBar(n)] : smbOf(n))),
     shown.length || lost.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p)),
       ...lost.map((p) => h("span", { cls: "gparam broken", "data-node": n.id, "data-param": p, title: `${n.name} has no ${p}: right-click its cable to remove it` }, p))) : null,
     h("span", { cls: "gmeter", "data-g": n.id }, h("i")),
@@ -642,7 +643,7 @@ const item = (label, run, on = false) => ({ label, on, run });
 const instruments = (pick) => M.INSTRUMENTS.map((p) => item(p, () => pick("instrument", p)));
 const addable = (pick, roots) => [...["gain", "pan", "mute", "polarity", "crossfader"].map((t) => item(M.TYPES[t].name, () => pick(t))),
   { label: "Plug-in", items: M.PLUGINS.map((p) => item(p, () => pick("plugin", p))) },
-  ...(roots ? [{ label: "Instrument", items: instruments(pick) }, ...["envelope", "automation", "mic", "bus", "track"].map((t) => item(t === "track" ? "Audio track" : M.TYPES[t].name, () => pick(t))),
+  ...(roots ? [{ label: "Instrument", items: instruments(pick) }, ...["envelope", "automation", "bus", "track"].map((t) => item(t === "track" ? "Audio track" : M.TYPES[t].name, () => pick(t))),
     item("Instrument track", () => pick("track", undefined, true))] : [])];
 const menu = (items, x, y) => { closeMenus(); openMenu = "dropdown"; popup(items.filter(Boolean), x, y, 0); };
 // A new node where the pointer is.
@@ -657,7 +658,7 @@ function nodeMenu(e, n) {
   const each = (f, keep = () => true) => M.params(n).filter(keep).map((p) => item(p, () => f(p)));
   menu([
     n.type === "device" ? item("Export profile", () => exportProfile(n)) : null,
-    type.acts ? item(n.amount === 0 ? "Enable" : "Bypass", () => d("graph.bypass", { nodes: [n.id] }, "node menu")) : null,
+    type.acts ? item(n.type === "monitor" ? (n.amount ? "Mute input" : "Restore input") : n.amount === 0 ? "Enable" : "Bypass", () => toggle([n], "node menu")) : null,
     isOpenable(n) ? item("Show every parameter", () => { if (!G.open.delete(n.id)) G.open.add(n.id); render(); }, G.open.has(n.id)) : null,
     stackBus(n) ? item("Amount…", () => typeParam(n, "amount")) : null,
     n.type === "bus" && stackOf(n.id).length ? item("Add the stack to the panel", () => pinMany(stackOf(n.id).map((x) => x.id + ":level"))) : null,
@@ -698,7 +699,10 @@ function cableMenu(e, c) {
   menu([
     ...linkItems(c),
     c.param ? null : item(c.mute ? "Unmute" : "Mute", () => d("graph.cable_mute", { cable: c.id }, "cable menu")),
-    c.param || M.isNotes(c) ? null : { label: "Insert", items: addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu")) },
+    c.param ? null : { label: "Insert", items: [
+      item("Input Monitor", () => d("graph.add", { type: "monitor", cable: c.id }, "cable menu")),
+      ...(M.isNotes(c) ? [] : addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu"))),
+    ] },
     item("Remove", () => d("graph.disconnect", { cable: c.id }, "cable menu")),
   ], e.clientX, e.clientY);
 }

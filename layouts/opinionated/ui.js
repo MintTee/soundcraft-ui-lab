@@ -1293,7 +1293,7 @@ function headerButtons(t, mini) {
   const mute = hb("mute", "M", "mix.mute", lit("mute"), "Mute");
   if (mini) return h("div", { cls: "btns mini" }, solo, mute, autoButton(t));
   const canRec = k === "Audio" || k === "Instrument";
-  return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }), canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span", { cls: "hb blank" }),
+  return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }),
     solo, mute, autoButton(t));
 }
 // "Off" is not a mode here: it is the bypass toggle on the automation lane.
@@ -2383,7 +2383,7 @@ function strip(t) {
       k !== "Master" ? h("div", { cls: "dd" + (t.frozen ? " frozen-mark" : ""), title: "Render the track with its plug-ins to save CPU", onclick: () => d("track.freeze", { tracks: [t.id] }, "mix strip") }, t.frozen ? "❄ frozen" : "freeze") : null),
     h("div", { cls: "dd", style: { fontWeight: 400, color: "var(--text-dim)" }, onclick: () => d("demo.stub", { title: "Mix group" }, "mix strip") }, "no group"),
     h("div", { cls: "knobs" }, ...m.pan.map((_, i) => knob(t, i))),
-    h("div", { cls: "sbtns" }, canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span"), canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span"),
+    h("div", { cls: "sbtns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span"),
       hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute)),
     h("div", { cls: "fader-area" }, fader, h("div", { cls: "mtr" }, ...m.pan.map(() => h("i")))),
     h("div", { cls: "vol" }, m.volume.toFixed(1)), h("div", { cls: "kind" }, kindLabel),

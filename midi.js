@@ -12,7 +12,20 @@
       <div class="dk-pad" data-num="37" title="Pad 2 (channel 10, note 37)">2</div>
     </div>
     <div class="dk-keys">${[60, 62, 64, 65, 67, 69, 71].map((n, i) => `<div class="dk-key" data-num="${n}">${"CDEFGAB"[i]}</div>`).join("")}</div>`;
-  document.getElementById("layout-pick").after(box);
+  const mic = document.createElement("div");
+  mic.id = "devmic";
+  mic.innerHTML = `<div class="dk-head"><b>Dev Microphone</b><button class="dm-signal" disabled>Start signal</button><button class="dm-plug">Plug in</button></div>`;
+  document.getElementById("layout-pick").after(box, mic);
+  const micPlug = mic.querySelector(".dm-plug"), micSignal = mic.querySelector(".dm-signal");
+  let micPlugged = false, micActive = false;
+  function showMic() {
+    micPlug.textContent = micPlugged ? "Unplug" : "Plug in";
+    micSignal.textContent = micActive ? "Stop signal" : "Start signal";
+    micSignal.disabled = !micPlugged;
+    dispatchEvent(new CustomEvent("sc-mic", { detail: { plugged: micPlugged, active: micActive } }));
+  }
+  micPlug.onclick = () => { micPlugged = !micPlugged; micActive = false; showMic(); };
+  micSignal.onclick = () => { micActive = !micActive; showMic(); };
   const $ = (s) => box.querySelector(s);
   let plugged = false, knob = 64;
   const emit = (msg) => {
