@@ -91,7 +91,7 @@ function rowEl(n, bus) {
   const el = h("div", { cls: "gnode gstacked" + (G.sel.has(n.id) ? " sel" : "") + (n.amount === 0 ? " off" : ""), "data-node": n.id, title: `${sourceName(n)} → ${M.label(bus)} · drag out to free it · right-click: more`,
     onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
     h("span", { cls: "gin", "data-port": "in" }), h("span", { cls: "gname" }, sourceName(n)),
-    n.amount < 100 ? h("span", { cls: "gtag" }, Math.round(n.amount) + "%") : null, n.invert ? h("b", { cls: "ginv on" }, "ø") : null,
+    n.amount < 100 ? h("span", { cls: "gtag" }, Math.round(n.amount) + "%") : null,
     pill(n, "level", "gval"), levelBar(n), h("span", { cls: "gmeter", "data-g": n.id }, h("i")));
   el.style.setProperty("--c", colorOf(n));
   return el;
@@ -155,7 +155,7 @@ function nodeEl(n) {
     onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
     ...type.ins.map((port) => h("span", { cls: "gin" + (type.ins.length > 1 ? " " + port : ""), "data-port": port, title: type.ins.length > 1 ? "Input " + port.toUpperCase() : "Input" })),
     h("div", { cls: "ghead" }, n.type === "bus" || n.type === "master" ? h("b", { cls: "gsigma", title: "Adds its inputs" }, "Σ") : null, h("span", { cls: "gname" }, M.label(n)),
-      sub ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null, n.invert ? h("b", { cls: "ginv on", title: "Polarity flipped" }, "ø") : null),
+      sub ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null),
     h("div", { cls: "gfoot" }, ...(type.acts ? [actBar(n)] : smbOf(n))),
     shown.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p))) : null,
     h("span", { cls: "gmeter", "data-g": n.id }, h("i")),
@@ -574,7 +574,7 @@ function canvasDown(e) {
 
 // ---------------- menus and commands ----------------
 const item = (label, run, on = false) => ({ label, on, run });
-const addable = (pick, roots) => [...["gain", "pan", "mute", "crossfader"].map((t) => item(M.TYPES[t].name, () => pick(t))),
+const addable = (pick, roots) => [...["gain", "pan", "mute", "polarity", "crossfader"].map((t) => item(M.TYPES[t].name, () => pick(t))),
   { label: "Plug-in", items: M.PLUGINS.map((p) => item(p, () => pick("plugin", p))) },
   ...(roots ? ["envelope", "automation", "bus", "track"].map((t) => item(t === "track" ? "Audio track" : M.TYPES[t].name, () => pick(t))) : [])];
 const menu = (items, x, y) => { closeMenus(); openMenu = "dropdown"; popup(items.filter(Boolean), x, y, 0); };
@@ -596,7 +596,6 @@ function nodeMenu(e, n) {
     type.acts ? { label: "Add to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
     type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), (p) => ["dB", "%", "pan", "on"].includes(M.range(n, p)[2])) } : null,
     n.type === "automation" ? item("Edit the curve", () => openNode(n)) : null,
-    n.type === "gain" ? item("Flip polarity (ø)", run("graph.polarity"), !!n.invert) : null,
     !isRoot(n) && type.out === "sound" ? item("Take out of the line", run("graph.extract")) : null,
     n.type !== "master" && n.type !== "track" ? item("Remove", () => d("graph.remove", { nodes: [n.id] }, "node menu")) : null,
   ], e.clientX, e.clientY);
@@ -778,10 +777,10 @@ function strip(key) {
   }, onwheel: (e) => { e.preventDefault(); bump(n, param, e.deltaY < 0 ? 1 : -1, e.ctrlKey); } },
     db ? h("span", { cls: "gzero", style: { bottom: POS(0) * 100 + "%" } }) : null, knob);
   // A track's strip: the track's S and M; B bypasses its plug-ins. Any other: its node's.
-  const effects = t ? M.line(root.id).nodes.filter((x) => x !== n) : [];
+  const effects = t ? M.line(root.id).nodes.filter((x) => x !== n && x.type !== "polarity") : [];
   // A track's bar stands for all its effects: double-click only.
   const fx = effects.length ? h("span", { cls: "gact" + (effects.some((x) => x.amount < 100) ? " part" : ""), title: "The track's effects. Double-click: bypass and back (Shift: every track)",
-    onmousedown: (e) => { e.stopPropagation(); if (e.button === 0 && e.detail === 2) toggle(e.shiftKey ? gr().nodes.filter((x) => !M.faderTrack(x)) : effects, "panel"); } }, h("i", { style: { width: Math.max(...effects.map((x) => x.amount)) + "%" } })) : null;
+    onmousedown: (e) => { e.stopPropagation(); if (e.button === 0 && e.detail === 2) toggle(e.shiftKey ? gr().nodes.filter((x) => !M.faderTrack(x) && x.type !== "polarity") : effects, "panel"); } }, h("i", { style: { width: Math.max(...effects.map((x) => x.amount)) + "%" } })) : null;
   const buttons = t ? [...smbOf(root), fx] : [actBar(n)];
   const pan = t && effects.find((x) => x.type === "pan");
   const into = !t && stackBus(n, true); // a copy into a bus is named after its source
@@ -792,7 +791,7 @@ function strip(key) {
     h("div", { cls: "gtop" }, pan ? h("input", { type: "range", min: -1, max: 1, step: 0.05, value: pan.params.pan, title: "Pan", onchange: (e) => d("graph.set", { node: pan.id, param: "pan", value: +e.target.value }, "panel") }) : null,
       t ? null : h("span", { cls: "gtag" }, into && param === "level" ? "→ " + M.label(into) : `${M.owner(n) ? M.label(M.owner(n)) + " " : ""}${param}`)),
     h("div", { cls: "gfrow" }, fader, h("span", { cls: "gvmeter", "data-g": n.id }, h("i"))),
-    h("div", { cls: "gread" }, readout, n.type === "gain" ? h("span", { cls: "ginv" + (n.invert ? " on" : ""), title: "Flip polarity", onclick: () => d("graph.polarity", { node: n.id }, "panel") }, "ø") : null));
+    h("div", { cls: "gread" }, readout));
 }
 // The dock's top edge: its height against the graph. Dragged faders grow with it.
 const clampDock = (px) => Math.round(Math.max(170, Math.min(px, $("#bottom").parentElement.clientHeight - 120)));

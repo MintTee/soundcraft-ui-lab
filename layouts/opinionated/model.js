@@ -18,12 +18,13 @@ const Mixer = (() => {
     gain: { name: "Gain", ins: ["in"], out: "sound", acts: true, params: { level: 0 }, primary: "level" },
     pan: { name: "Pan", ins: ["in"], out: "sound", acts: true, params: { pan: 0 }, primary: "pan" },
     mute: { name: "Mute", ins: ["in"], out: "sound", acts: true, params: { muted: 0 }, primary: "muted" },
+    polarity: { name: "Polarity", ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
     plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
     crossfader: { name: "Crossfader", ins: ["a", "b"], out: "sound", acts: true, params: { position: 50 }, primary: "position" },
     envelope: { name: "Envelope", ins: ["in"], out: "control", acts: true, params: { attack: 10, release: 150, quiet: 0, loud: -12 } },
     automation: { name: "Automation", ins: [], out: "control", acts: true, params: {} },
   };
-  const INLINE = new Set(["gain", "pan", "mute", "plugin"]); // what the Edit window can list on a track
+  const INLINE = new Set(["gain", "pan", "mute", "polarity", "plugin"]); // what the Edit window can list on a track
 
   // ---------------- queries ----------------
   const g = () => S.session.graph;
@@ -187,12 +188,12 @@ const Mixer = (() => {
     return a;
   }
   // The value of a block as the Edit window writes it: pan in -100..100.
-  const editValue = (n) => (n.type === "pan" ? n.params.pan * 100 : n.type === "plugin" ? n.amount : n.params[TYPES[n.type].primary]);
+  const editValue = (n) => (n.type === "pan" ? n.params.pan * 100 : TYPES[n.type].primary === "amount" ? n.amount : n.params[TYPES[n.type].primary]);
   // A block for the Edit window, also for a node that is not on the track's line.
   function block(id) {
     const [nid, param] = String(id).split(":"), n = node(+nid);
     if (!n) return null;
-    if (!param || param === TYPES[n.type].primary) return { id: n.id, type: INLINE.has(n.type) ? n.type : "plugin", plugin: n.plugin, name: n.name, bypass: n.amount === 0, value: INLINE.has(n.type) ? editValue(n) : n.params[TYPES[n.type].primary] ?? n.amount };
+    if (!param || param === TYPES[n.type].primary) return { id: n.id, type: n.type === "polarity" || !INLINE.has(n.type) ? "plugin" : n.type, plugin: n.type === "polarity" ? "Polarity" : n.plugin, name: n.name, bypass: n.amount === 0, value: INLINE.has(n.type) ? editValue(n) : n.params[TYPES[n.type].primary] ?? n.amount };
     const unit = range(n, param)[2];
     return { id: nid + ":" + param, type: unit === "pan" ? "pan" : unit === "%" ? "plugin" : "gain", name: `${n.name} ${param}`, value: param === "amount" ? n.amount : n.params[param] };
   }
@@ -221,7 +222,12 @@ const Mixer = (() => {
       if (!seen || !r) continue;
       const fader = () => faderOf(r.id) || (insertAfter(make("gain"), line(r.id).nodes.at(-1) || r), faderOf(r.id));
       if (t.mixer.volume !== seen.volume) fader().params.level = t.mixer.volume;
-      if (!!t.mixer.invert !== seen.invert) fader().invert = !!t.mixer.invert;
+      if (!!t.mixer.invert !== seen.invert) {
+        const flips = line(r.id).nodes.filter((n) => n.type === "polarity");
+        if (!t.mixer.invert) flips.forEach((n) => { extract(n); forget(n.id); });
+        else if (flips.length) flips[0].amount = 100;
+        else insertAfter(make("polarity"), r);
+      }
       if (JSON.stringify(t.mixer.pan) !== seen.pan) {
         let p = line(r.id).nodes.find((n) => n.type === "pan");
         if (!p) { p = make("pan"); insertAfter(p, r); }
@@ -249,7 +255,7 @@ const Mixer = (() => {
       t.chain = nodes.filter((n) => n !== fader).map((n) => block(n.id));
       t.mixer.faderBefore = at < 0 ? null : nodes[at + 1]?.id ?? null;
       t.mixer.volume = fader ? fader.params.level : 0;
-      t.mixer.invert = !!fader?.invert;
+      t.mixer.invert = nodes.some((n) => n.type === "polarity" && n.amount > 0);
       const pan = nodes.find((n) => n.type === "pan");
       if (pan) t.mixer.pan = t.mixer.pan.map((v, i) => (i ? v : pan.params.pan));
       const plugs = nodes.filter((n) => n.type === "plugin").map((n) => n.plugin);
@@ -281,7 +287,8 @@ const Mixer = (() => {
         ids.set(t.id + ":" + b.id, n);
       }
       if (t.mixer.pan.length === 1 && t.mixer.pan[0]) add(make("pan", undefined, { params: { pan: t.mixer.pan[0] } }));
-      faders.set(t.id, add(make("gain", undefined, { params: { level: t.mixer.volume }, invert: !!t.mixer.invert })));
+      if (t.mixer.invert) add(make("polarity"));
+      faders.set(t.id, add(make("gain", undefined, { params: { level: t.mixer.volume } })));
       const to = t.kind !== "Master" && exitFor(t.mixer.output);
       if (to) cable(faders.get(t.id).id, to.id);
     }
@@ -434,10 +441,9 @@ const Mixer = (() => {
       },
       "graph.set": (p) => {
         const n = node(p.node);
-        if (!n || (p.param !== "invert" && !params(n).includes(p.param))) return fail("no such parameter");
+        if (!n || !params(n).includes(p.param)) return fail("no such parameter");
         return step("Change " + p.param, () => {
-          if (p.param === "invert") n.invert = !!p.value;
-          else { const v = clamp(p.value, ...range(n, p.param).slice(0, 2)); if (p.param === "amount") { if (v === 0) n.was = p.was || n.amount || n.was; n.amount = v; } else n.params[p.param] = v; }
+          { const v = clamp(p.value, ...range(n, p.param).slice(0, 2)); if (p.param === "amount") { if (v === 0) n.was = p.was || n.amount || n.was; n.amount = v; } else n.params[p.param] = v; }
           return { node: n.id, value: p.value };
         });
       },
@@ -462,7 +468,6 @@ const Mixer = (() => {
           t.mixer.solo = on;
         });
       },
-      "graph.polarity": (p) => { const n = node(p.node); return n ? step("Polarity", () => { n.invert = !n.invert; }) : fail("no such node"); },
       "graph.automate": (p) => {
         const n = node(p.node);
         return n && params(n).includes(p.param) ? step("Automate", () => ({ node: automate(n, p.param).id })) : fail("no such parameter");
@@ -496,7 +501,6 @@ const Mixer = (() => {
       "chain.set": (p) => chain(p, "Change Block", () => {
         const [id, param] = String(p.block).split(":"), x = node(+id);
         if (p.name) x.name = p.name;
-        if (p.invert !== undefined) x.invert = p.invert;
         if (p.bypass !== undefined) { if (p.bypass) { x.was = x.amount || x.was; x.amount = 0; } else x.amount = x.was || 100; }
         if (p.value !== undefined) {
           const key = param || TYPES[x.type].primary;

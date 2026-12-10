@@ -533,7 +533,6 @@ button { font: inherit; color: inherit; }
 .gstrip.other { background: #26212c; }
 .gx { position: absolute; right: 2px; top: 0; cursor: pointer; color: var(--text-dim); display: none; z-index: 1; } .gstrip:hover .gx { display: block; }
 .gread { display: flex; gap: 5px; align-items: center; } .gdb { cursor: text; }
-.ginv { cursor: pointer; opacity: .35; } .ginv.on { opacity: 1; color: #ffd27f; font-weight: 700; }
 .gstrip .hb.byp { width: auto; padding: 0 3px; }
 .bottom.gdock.drop { outline: 2px dashed #e0b050; outline-offset: -3px; }
 .gdock-head .tbtn { margin-left: auto; }
@@ -627,8 +626,8 @@ button { font: inherit; color: inherit; }
 .gnode .ghead { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0; border: 0; white-space: nowrap; }
 .gnode .gname { color: #d3d7de; font-weight: 600; }
 .t-track .gname, .t-bus .gname, .t-master .gname { font-size: 13px; font-weight: 700; color: #fff; }
-.t-gain .gname::before, .t-pan .gname::before, .t-mute .gname::before, .t-crossfader .gname::before, .t-envelope .gname::before, .t-automation .gname::before { color: #8b929e; margin-right: 4px; font-weight: 400; }
-.t-gain .gname::before { content: "◢"; } .t-pan .gname::before { content: "↔"; } .t-mute .gname::before { content: "⊘"; } .t-crossfader .gname::before { content: "⨉"; }
+.t-polarity .gname::before, .t-gain .gname::before, .t-pan .gname::before, .t-mute .gname::before, .t-crossfader .gname::before, .t-envelope .gname::before, .t-automation .gname::before { color: #8b929e; margin-right: 4px; font-weight: 400; }
+.t-polarity .gname::before { content: "ø"; } .t-gain .gname::before { content: "◢"; } .t-pan .gname::before { content: "↔"; } .t-mute .gname::before { content: "⊘"; } .t-crossfader .gname::before { content: "⨉"; }
 .t-envelope .gname::before { content: "∿"; } .t-automation .gname::before { content: "╱"; }
 .gnode.off .ghead { opacity: .4; text-decoration: line-through; }
 .gnode .gfoot { display: flex; align-items: center; gap: 3px; }
