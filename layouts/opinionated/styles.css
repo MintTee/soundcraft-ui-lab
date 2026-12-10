@@ -412,7 +412,8 @@ button { font: inherit; color: inherit; }
 .master { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; display: flex; flex-direction: column; gap: 3px; padding: 3px; background: var(--panel); border-right: 1px solid var(--line); }
 .master .clip-light { height: 9px; flex: none; padding: 0; border: 0; border-radius: 2px; background: #3a1c1c; cursor: pointer; }
 .master .clip-light.on { background: #ff4b3e; }
-.master .bars { flex: 1; display: flex; gap: 2px; min-height: 0; }
+.master .bars { flex: 1; display: flex; gap: 2px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.master .mode { flex: none; margin: 0 -3px; white-space: pre; text-align: center; font-size: 7px; line-height: 8px; color: var(--text-dim); }
 .master .bars div { flex: 1; background: #14210f; display: flex; flex-direction: column; justify-content: flex-end; }
 .master .bars i { display: block; height: 0; background: #4caf50; }
 

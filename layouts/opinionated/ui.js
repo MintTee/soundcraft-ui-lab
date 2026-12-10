@@ -60,6 +60,7 @@ Core.registerUi({
   "demo.plugin_window": ({ track, slot, plugin }) => (plugin ? float("plugin", `${track} · ${plugin}`) : stub(`Insert ${"ABCDE"[slot]} on ${track}: plug-in menu`, "demo.plugin_window")),
   "demo.stub": ({ title }) => stub(title, "demo.stub"),
   "demo.time_unit": () => { V.unit = UNITS[(UNITS.indexOf(V.unit) + 1) % UNITS.length]; return { unit: V.unit }; },
+  "demo.meter_mode": (p) => { V.meterMode = p.mode; return { meter_mode: p.mode }; },
   "demo.song_lane": () => { V.song = !V.song; return { song_lane: V.song }; },
   "demo.timecode_ruler": () => { V.tcRuler = !V.tcRuler; return { timecode_ruler: V.tcRuler }; },
   "demo.grid_mode": ({ mode }) => { V.gridMode = mode; return { grid: mode }; },
@@ -1282,7 +1283,7 @@ function trackRow(t, grid) {
       ht >= LARGE ? h("div", { cls: "dyn" }, h("span", { cls: "dd", style: { flex: "0 0 18px", padding: 0 }, onclick: () => d("demo.stub", { title: "Track menu" }, "track header") }, "✱"),
         h("span", { cls: "dd", onclick: () => d("demo.stub", { title: "Elastic audio menu" }, "track header") }, "dyn"),
         h("span", { cls: "dd green", onclick: (ev) => choose(ev, AUTO, t.mixer.automation, (v) => d("mix.automation_mode", { tracks: [t.id], mode: v.toLowerCase() }, "track header"), (v) => v.toLowerCase()) }, t.mixer.automation.toLowerCase())) : null));
-  head.append(h("div", { cls: "hmeter", "data-track": t.id, title: "Level (fake)" }, h("i")));
+  head.append(h("div", { cls: "hmeter", "data-track": t.id, title: `Level, ${meterMode()[1]} (fake)` }, h("i")));
   const sel = S.edit.selection;
   const lane = h("div", { cls: "lane", style: { height: ht + "px" } }, ...grid.map((g) => g.cloneNode()));
   if (t.view === "volume" || !t.clips.length) {
@@ -1789,7 +1790,7 @@ const rollPitchMap = {
   },
 };
 function rollBox() {
-  return h("div", { cls: "rollwrap" }, h("div", { cls: "clip-meter", title: "Level of this clip's notes (fake)" }, h("i")), h("div", { cls: "rollhold" }, h("canvas", { id: "roll" })),
+  return h("div", { cls: "rollwrap" }, h("div", { cls: "clip-meter", title: `Level of this clip's notes, ${meterMode()[1]} (fake)` }, h("i")), h("div", { cls: "rollhold" }, h("canvas", { id: "roll" })),
     minimap(true, rollPitchMap, "Notes: drag the box to scroll pitches, its edges to zoom, wheel to zoom"), h("div", { cls: "mmlabel" }),
     minimap(false, rollTimeMap, "Clip: drag the box to scroll, its edges to zoom, wheel to zoom"));
 }
@@ -2206,9 +2207,17 @@ function drawMeters() {
   const bar = $(".clip-meter i"), pc = bar && midiClip();
   if (pc) showLevel("clip" + pc[1].id, bar, sounding() ? noteLevel(pc[1], at) * (0.9 + 0.2 * Math.random()) : 0);
 }
-const masterMeter = () => h("div", { cls: "master", title: "Master level (fake). The top light stays on after a clip: click to clear." },
-  h("button", { cls: "clip-light" + (V.clipped ? " on" : ""), onclick: () => { V.clipped = false; render(); } }),
-  h("div", { cls: "bars" }, h("div", {}, h("i")), h("div", {}, h("i"))));
+// One metering mode for every meter: [id, name, label under the master]. Demo only: the
+// levels do not change with it.
+const METER_MODES = [["peak", "Sample Peak", "PK"], ["tp", "True Peak", "TP"], ["rms", "RMS", "RMS"], ["avg", "Average", "AVG"], ["vu", "VU", "VU"],
+  ["lufs_m", "LUFS Momentary", "LUFS\nM"], ["lufs_s", "LUFS Short-term", "LUFS\nS"], ["lufs_i", "LUFS Integrated", "LUFS\nI"]];
+const meterMode = () => METER_MODES.find((m) => m[0] === (V.meterMode || "peak"));
+const masterMeter = () => h("div", { cls: "master" },
+  h("button", { cls: "clip-light" + (V.clipped ? " on" : ""), title: "Stays on after a clip. Click: clear", onclick: () => { V.clipped = false; render(); } }),
+  h("button", { cls: "bars", title: `Master level, ${meterMode()[1]} (fake). Click: metering mode for all meters`,
+    onclick: (ev) => choose(ev, METER_MODES.map((m) => m[0]), meterMode()[0], (mode) => d("demo.meter_mode", { mode }, "master meter"), (id) => METER_MODES.find((m) => m[0] === id)[1]) },
+    h("div", {}, h("i")), h("div", {}, h("i"))),
+  h("span", { cls: "mode" }, meterMode()[2]));
 // The playhead on the overview, while playing or scrubbing.
 function overviewHead() {
   const el = $(".mmhead");
