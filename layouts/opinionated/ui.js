@@ -502,6 +502,27 @@ function autoPan(x0, y0, area, pan) {
     stop() { cancelAnimationFrame(frame); frame = 0; },
   };
 }
+// While clips are dragged, where they were stays behind: greyed, with its limits dashed on top.
+function showOrigins(ids) {
+  document.querySelectorAll(".origin, .origin-edge").forEach((x) => x.remove());
+  for (const id of ids) {
+    const found = Core.findClip(id);
+    const lane = found && document.querySelector(`#tracks-scroll .track[data-track="${found[0].id}"] .lane`);
+    if (!lane) continue;
+    const [t, c] = found, w = c.length / S.view.samplesPerPx, at = { left: sx(c.start) + "px", width: w + "px" };
+    const cv = h("canvas");
+    lane.insertBefore(h("div", { cls: "origin", style: at }, cv), lane.querySelector(".clip"));
+    lane.append(h("div", { cls: "origin-edge", style: at }));
+    paintClip(cv, t, c, Math.max(1, Math.min(16000, Math.round(w))), lane.clientHeight - 2);
+  }
+}
+// The dragged clip as it would be from a to b: its content redrawn to match.
+function previewClip(el, t, c, a, b) {
+  const w = (b - a) / S.view.samplesPerPx, cut = (a - c.start) / (Core.samplesPerBeat() / 960);
+  el.style.left = sx(a) + "px"; el.style.width = w + "px";
+  const view = { ...c, start: a, length: b - a, notes: c.notes?.map((n) => [n[0], n[1] - cut, n[2], n[3]]).filter((n) => n[1] + n[2] > 0) };
+  paintClip(el.querySelector("canvas"), t, view, Math.max(1, Math.min(16000, Math.round(w))), el.clientHeight);
+}
 // Drag a clip edge: trim it. Stops at the neighbouring clips; snaps to the grid.
 function trimDown(e, t, el, left) {
   const [, c] = Core.findClip(+el.dataset.clip), x0 = e.clientX;
@@ -512,15 +533,13 @@ function trimDown(e, t, el, left) {
   let a = a0, b = b0;
   dragging = true;
   el.classList.add("trimming", left ? "tl" : "tr");
-  const cv = el.querySelector("canvas");
-  Object.assign(cv.style, { width: el.clientWidth + "px", right: "auto" }); // keep the waveform still while the edge moves
+  showOrigins([c.id]);
   const move = (ev) => {
     const dv = (ev.clientX - x0) * S.view.samplesPerPx;
     if (left) a = Math.min(Math.max(snap(a0 + dv, [c.id]), lo), b0 - minLen);
     else b = Math.max(Math.min(snap(b0 + dv, [c.id]), hi), a0 + minLen);
     showPos(ev, posText(left ? a : b));
-    el.style.left = sx(a) + "px"; el.style.width = (b - a) / S.view.samplesPerPx + "px";
-    cv.style.left = (a0 - a) / S.view.samplesPerPx + "px";
+    previewClip(el, t, c, a, b);
   };
   const end = (commit) => {
     removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true);
@@ -546,17 +565,14 @@ function jointAt(e, t, lane) {
 function jointDown(e, t, lane, [l, r]) {
   const x0 = e.clientX, j0 = r.start, rEnd = r.start + r.length, minLen = Math.max(1, Math.round(4 * S.view.samplesPerPx));
   const le = lane.querySelector(`.clip[data-clip="${l.id}"]`), re = lane.querySelector(`.clip[data-clip="${r.id}"]`);
-  const lc = le.querySelector("canvas"), rc = re.querySelector("canvas"), mark = lane.querySelector(".joint");
-  Object.assign(lc.style, { width: le.clientWidth + "px", right: "auto" });
-  Object.assign(rc.style, { width: re.clientWidth + "px", right: "auto" });
+  const mark = lane.querySelector(".joint");
+  showOrigins([l.id, r.id]);
   let j = j0;
   dragging = true;
   const move = (ev) => {
     j = Math.min(Math.max(snap(j0 + (ev.clientX - x0) * S.view.samplesPerPx, [l.id, r.id]), l.start + minLen), rEnd - minLen);
     showPos(ev, posText(j));
-    le.style.width = (j - l.start) / S.view.samplesPerPx + "px";
-    re.style.left = sx(j) + "px"; re.style.width = (rEnd - j) / S.view.samplesPerPx + "px";
-    rc.style.left = (j0 - j) / S.view.samplesPerPx + "px";
+    previewClip(le, t, l, l.start, j); previewClip(re, t, r, j, rEnd);
     if (mark) mark.style.left = sx(j) + "px";
   };
   const end = (commit) => {
@@ -636,6 +652,7 @@ function laneDown(e, t, lane) {
     const at = laneAt(p, lane), row = rowAt(p.clientY);
     if (moving) {
       scroller.classList.add("moving");
+      showOrigins(moving);
       const spans = moving.map((id) => Core.findClip(id)[1]);
       const from = Math.min(...spans.map((c) => c.start)), to = Math.max(...spans.map((c) => c.start + c.length));
       by = Math.max(snapBy(at - at0, from, to, moving), -from);
@@ -703,6 +720,7 @@ function laneDown(e, t, lane) {
     els.forEach((el) => { el.style.transform = ""; el.style.clipPath = ""; el.classList.remove("bad"); });
     showInsert(null);
     showCovered([]);
+    showOrigins([]);
     if (!commit) {
       S.edit.selectedTracks = new Set(before.tracks); S.edit.selection = before.sel; S.edit.selectedClips = before.clips;
       V.scrollX = view0[0]; V.scrollY = view0[1];
@@ -1746,15 +1764,40 @@ function drawAutoEditor() {
   const k = CURVES[param], yOf = (v) => AE_PAD + (k.hi - v) / (k.hi - k.lo) * (lane.clientHeight - AE_PAD * 2);
   const mark = (idx) => lane.querySelectorAll(".curve:not(.gains) circle.pt").forEach((c, i) => c.classList.toggle("sel", idx.has(i)));
   mark(picks(t.auto?.[at0.key]));
+  // Drag one picked point: they all move together. Points they travel over are replaced.
+  function movePicked(e, pts, held, grabbed) {
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY, mine = pts.filter((_, i) => held.has(i));
+    const first = Math.min(...mine.map((p) => p.t)), last = Math.max(...mine.map((p) => p.t));
+    const top = Math.max(...mine.map((p) => p.v)), bottom = Math.min(...mine.map((p) => p.v));
+    let next = pts, idx = held;
+    follow(e, (dx, dy, ev) => {
+      const dt = Math.max(-first, snap(grabbed.t + (ev.clientX - x0) * spp) - grabbed.t);
+      const dv = Math.min(k.hi - top, Math.max(k.lo - bottom, -(ev.clientY - y0) / (lane.clientHeight - AE_PAD * 2) * (k.hi - k.lo)));
+      const moved = mine.map((p) => ({ ...p, t: p.t + dt, v: p.v + dv }));
+      const kept = pts.filter((p, i) => !held.has(i) && (p.t < first + dt || p.t > last + dt || (p.t >= first && p.t <= last)));
+      next = [...kept, ...moved].sort((a, b) => a.t - b.t);
+      idx = new Set(moved.map((p) => next.indexOf(p)));
+      cv.draw(next); mark(idx);
+      showPos(ev, `${held.size} points · ${posText(grabbed.t + dt)}`);
+    }, (ok, wasMoved) => {
+      if (!ok || !wasMoved) { cv.draw(pts); return mark(held); }
+      d("automation.lane_set", { track: t.id, param: at0.key, points: param === "mute" ? next.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : next, label: "Move Points" }, "automation editor");
+      PICKS = { pts: t.auto[at0.key], idx };
+      render();
+    });
+  }
   lane.onmousedown = (e) => {
     if (e.button !== 0) return;
     const [x, y] = at(e), hh = t.frozen ? null : cv.hit(x, y);
     if (e.altKey && !hh) return scrub(e, "Alt-drag on automation"); // Alt-click a point deletes it
     // A point or the line: edit it. Empty space: a drag draws a selection box (Shift: draws
     // freehand), and a click places the playhead.
+    const pts = t.auto?.[at0.key] || [], held = picks(pts);
+    if (hh?.type === "point" && held.size > 1 && held.has(hh.i) && !e.altKey && e.detail < 2) return movePicked(e, pts, held, pts[hh.i]);
     if (hh || (e.shiftKey && !t.frozen)) return cv.down(e, x, y, hh);
     e.preventDefault();
-    const band = h("div", { cls: "ae-band" }), pts = t.auto?.[at0.key] || [];
+    const band = h("div", { cls: "ae-band" });
     let idx = new Set();
     follow(e, (dx, dy) => {
       if (t.frozen) return;
