@@ -124,7 +124,7 @@ button { font: inherit; color: inherit; }
 .groups .list-row { padding-left: 32px; }
 
 /* ---- edit window ---- */
-.edit { display: grid; grid-template-rows: auto 1fr 36px; grid-template-columns: minmax(0, 1fr) 26px; min-width: 0; min-height: 0; background: var(--timeline); position: relative; }
+.edit { display: grid; grid-template-rows: auto 1fr 26px; grid-template-columns: minmax(0, 1fr) 26px; min-width: 0; min-height: 0; background: var(--timeline); position: relative; }
 .rulers { display: grid; grid-template-columns: var(--header-w) 1fr; font-size: 12px; }
 .ruler-labels { background: var(--panel); text-align: right; font-weight: 600; }
 .ruler-labels div { height: 18px; padding-right: 6px; line-height: 18px; }
@@ -349,7 +349,7 @@ button { font: inherit; color: inherit; }
 .edit > .hrow { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: var(--header-w) minmax(0, 1fr); min-width: 0; }
 .mmlabel { background: var(--panel); font-size: 11px; color: var(--text-dim); text-align: right; padding-right: 6px; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; }
 .minimap { position: relative; overflow: hidden; background: #181818; border: 1px solid #333; user-select: none; min-width: 0; min-height: 0; }
-.minimap canvas { position: absolute; left: 0; top: 0; }
+.minimap canvas { position: absolute; left: 0; top: 0; filter: saturate(.55) brightness(.8); }
 .minimap .mmview { position: absolute; background: #8cc4ff26; border: 1px solid #8cc4ff; box-sizing: border-box; pointer-events: none; }
 .minimap.h .mmview { top: 0; bottom: 0; border-width: 1px 3px; }
 .minimap.v .mmview { left: 0; right: 0; border-width: 3px 1px; }
