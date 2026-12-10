@@ -33,20 +33,17 @@ const typeParam = (n, p) => {
   const scale = M.range(n, p)[2] === "pan" ? 100 : 1;
   valueBox(`${M.label(n)} ${p}`, String(+(base(n, p) * scale).toFixed(2)), (v) => (Number.isFinite(parseFloat(v)) ? (setParam(n, p, parseFloat(v) / scale), { ok: true }) : { ok: false }));
 };
-// Automation is edited where it always was: the Edit window, at the bottom.
+// Open the destination's automation directly in the timeline.
 function editParam(n, param) {
-  const root = M.owner(n), t = root && M.trackOf(root);
-  if (!t) return;
-  if (!M.automationOf(n, param)) d("graph.automate", { node: n.id, param }, "automate");
-  const key = M.keyOf(t, n, param), onLine = key === "volume" || (M.line(root.id).nodes.includes(n) && param === M.TYPES[n.type].primary);
-  V.offNode = onLine ? null : { track: t.id, key: key.slice(1) };
+  const a = M.automationOf(n, param)?.id ?? d("graph.automate", { node: n.id, param }, "automate").node;
+  if (a === undefined) return;
+  V.graphAuto = { id: a, to: n.id, param };
+  V.bottom = "automation";
   d("window.edit", {}, "node");
-  if (!(V.bottom === "automation" && V.autoTrack === t.id)) d("demo.automation_editor", { track: t.id }, "node");
-  pickBlock(t, key);
 }
 function openNode(n) {
   const type = M.TYPES[n.type];
-  if (n.type === "automation") { const c = gr().cables.find((x) => x.from === n.id && x.param); return c && editParam(M.node(c.to), c.param); }
+  if (n.type === "automation") { const c = gr().cables.find((x) => x.from === n.id && x.param); if (c) { V.graphAuto = { id: n.id, to: c.to, param: c.param }; V.bottom = "automation"; d("window.edit", {}, "node"); } return; }
   if (n.type === "plugin") return d("demo.plugin_window", { track: M.owner(n) ? M.label(M.owner(n)) : "Graph", plugin: n.plugin }, "node");
   if (type.primary) return typeParam(n, type.primary);
 }
@@ -269,7 +266,13 @@ function fitGraph() {
 // Columns by how deep in the signal a row is. A row that was dragged stays where it was put.
 function layout(world) {
   const els = new Map([...world.querySelectorAll(":scope > .gnode")].map((e) => [+e.dataset.node, e]));
-  const list = rows().filter((ids) => !stackBus(M.node(ids[0]))).map((ids) => ({ ids, from: new Set(), to: new Set(), head: M.node(ids[0]) }));
+  const attached = new Map();
+  for (const n of gr().nodes) {
+    if (n.type !== "automation" || G.pos[n.id]) continue;
+    const links = gr().cables.filter((c) => c.from === n.id);
+    if (links.length === 1 && links[0].param && M.node(links[0].to).type !== "automation") attached.set(n.id, links[0].to);
+  }
+  const list = rows().filter((ids) => !attached.has(ids[0]) && !stackBus(M.node(ids[0]))).map((ids) => ({ ids, from: new Set(), to: new Set(), head: M.node(ids[0]) }));
   const rowOf = new Map(list.flatMap((r) => r.ids.map((id) => [id, r])));
   for (const r of list) {
     r.lw = r.ids.reduce((n, id) => n + els.get(id).offsetWidth + SNAP, -SNAP);
@@ -286,6 +289,12 @@ function layout(world) {
     r.sh = r.stack.reduce((n, e) => n + e.offsetHeight - 1, 1);
     r.w = r.sw + r.lw;
     r.h = r.stack.length ? Math.max(r.sh, r.lh) : r.lh;
+  }
+  for (const [id, target] of attached) rowOf.set(id, rowOf.get(target));
+  for (const r of list) {
+    r.autos = [...attached].filter(([id]) => rowOf.get(id) === r);
+    r.ah = r.autos.reduce((sum, [id]) => sum + els.get(id).offsetHeight + 4, 0);
+    r.h += r.ah;
   }
   for (const c of gr().cables) { const a = rowOf.get(c.from), b = rowOf.get(c.to); if (a !== b) { b.from.add(a); a.to.add(b); } }
   const depth = (r, seen = new Set()) => {
@@ -311,7 +320,7 @@ function layout(world) {
     let y = 18;
     for (const r of col) {
       if (i && r.from.size) y = Math.max(y, mid(r.from) - r.h / 2);
-      const p = G.pos[r.head.id] || { x: x + r.sw, y: y + (r.h - r.lh) / 2 };
+      const p = G.pos[r.head.id] || { x: x + r.sw, y: y + r.ah + (r.h - r.ah - r.lh) / 2 };
       let top = p.y + r.lh / 2 - r.sh / 2, at = p.x;
       r.stack.forEach((e, k) => {
         e.style.left = p.x - r.sw + 1 + "px"; e.style.top = top + "px";
@@ -325,6 +334,16 @@ function layout(world) {
         n.classList.toggle("snapL", k > 0); n.classList.toggle("snapR", k < r.ids.length - 1);
         at += n.offsetWidth + SNAP;
       });
+      const offsets = new Map();
+      for (const [id, target] of r.autos) {
+        const el = els.get(id), to = els.get(target);
+        const bottom = (offsets.get(target) ?? to.offsetTop) - 4;
+        el.classList.add("auto-attached");
+        el.style.width = to.offsetWidth + "px";
+        el.style.left = to.offsetLeft + "px";
+        el.style.top = bottom - el.offsetHeight + "px";
+        offsets.set(target, el.offsetTop);
+      }
       r.y = p.y + r.lh / 2;
       y += r.h + 12; // room for cables between rows
     }
@@ -666,7 +685,7 @@ function nodeMenu(e, n) {
     M.outOf(n) === "notes" ? { label: M.mainOut(n.id) ? "Layer an instrument" : "Add an instrument", items: instruments((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
     n.type === "instrument" ? { label: "Replace with", items: M.INSTRUMENTS.map((p) => item(p, run("graph.replace", { plugin: p }), p === n.plugin)) } : null,
     type.acts ? { label: "Add to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
-    type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), (p) => ["dB", "%", "pan", "on"].includes(M.range(n, p)[2])) } : null,
+    type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), () => true) } : null,
     n.type === "automation" ? item("Edit the curve", () => openNode(n)) : null,
     !isRoot(n) && type.out === "sound" && n.type !== "instrument" ? item("Take out of the line", run("graph.extract")) : null,
     n.type !== "master" && n.type !== "track" && !(n.type === "instrument" && M.onLine(n)) ? item("Remove", () => d("graph.remove", { nodes: [n.id] }, "node menu")) : null,

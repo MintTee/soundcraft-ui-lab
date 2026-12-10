@@ -47,6 +47,7 @@ Core.registerUi({
   "demo.files_tab": () => tab("files"),
   // The automation editor shares the bottom panel. Asking again for the shown track closes it.
   "demo.automation_editor": ({ track } = {}) => {
+    V.graphAuto = null;
     if (V.bottom === "automation" && (track === undefined || V.autoTrack === track)) V.bottom = null;
     else {
       V.bottom = "automation";
@@ -1514,9 +1515,9 @@ function curveAt(pts, t, def, span) {
 }
 // o: {host, kind, pts, def, top, h, width, toX, toT, t0, t1, commit(pts, label), freehand}
 function makeCurve(o) {
-  const k = CURVES[o.kind], span = k.hi - k.lo;
+  const k = o.range || CURVES[o.kind], span = k.hi - k.lo;
   const y = (v) => o.top + (k.hi - v) / span * o.h, vy = (yy) => Math.min(k.hi, Math.max(k.lo, k.hi - (yy - o.top) / o.h * span));
-  const at = (pts, t) => Math.min(k.hi, Math.max(k.lo, curveAt(pts, t, o.def, span)));
+  const at = (pts, t) => o.kind === "mute" ? ([...pts].reverse().find((p) => p.t <= t) || pts[0])?.v ?? o.def : Math.min(k.hi, Math.max(k.lo, curveAt(pts, t, o.def, span)));
   const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("class", "curve " + o.kind);
   const draw = (pts) => {
@@ -1524,14 +1525,14 @@ function makeCurve(o) {
     const step = o.kind === "mute" ? Math.round : (v) => v; // mute is on or off
     for (let x = 0; x <= o.width + 3; x += 3) dd += `${dd ? "L" : "M"}${x},${y(step(at(pts, o.toT(x)))).toFixed(1)}`;
     const marks = pts.map((p) => `<circle class="pt" cx="${o.toX(p.t)}" cy="${y(p.v)}" r="3"/>`).join("")
-      + pts.slice(0, -1).map((p, i) => { const m = (p.t + pts[i + 1].t) / 2; return `<circle class="bend" cx="${o.toX(m)}" cy="${y(at(pts, m))}" r="2.5"/>`; }).join("");
+      + (o.kind === "mute" ? [] : pts.slice(0, -1)).map((p, i) => { const m = (p.t + pts[i + 1].t) / 2; return `<circle class="bend" cx="${o.toX(m)}" cy="${y(at(pts, m))}" r="2.5"/>`; }).join("");
     svg.innerHTML = `<path d="${dd}"/>${marks}`;
   };
   draw(o.pts);
   o.host.append(svg);
   const hit = (x, yy, pts = o.pts) => {
     for (let i = 0; i < pts.length; i++) if (Math.abs(o.toX(pts[i].t) - x) <= 5 && Math.abs(y(pts[i].v) - yy) <= 5) return { type: "point", i };
-    for (let i = 0; i < pts.length - 1; i++) { const m = (pts[i].t + pts[i + 1].t) / 2; if (Math.abs(o.toX(m) - x) <= 5 && Math.abs(y(at(pts, m)) - yy) <= 5) return { type: "bend", i }; }
+    for (let i = 0; o.kind !== "mute" && i < pts.length - 1; i++) { const m = (pts[i].t + pts[i + 1].t) / 2; if (Math.abs(o.toX(m) - x) <= 5 && Math.abs(y(at(pts, m)) - yy) <= 5) return { type: "bend", i }; }
     return Math.abs(yy - y(at(pts, o.toT(x)))) <= 4 ? { type: "line" } : null;
   };
   const down = (e, x, yy, hh) => {
@@ -1554,7 +1555,7 @@ function makeCurve(o) {
       if (e.detail === 2) return o.commit(pts.filter((_, j) => j !== i), "Delete Point");
       return follow(e, (dx, dy) => {
         live = pts.map((p) => ({ ...p }));
-        const lo = i ? pts[i - 1].t + 1 : o.t0, hi = i < pts.length - 1 ? pts[i + 1].t - 1 : o.t1;
+        const lo = Math.max(o.t0, i ? pts[i - 1].t + 1 : o.t0), hi = Math.min(o.t1, i < pts.length - 1 ? pts[i + 1].t - 1 : o.t1);
         live[i].t = Math.min(hi, Math.max(lo, o.toT(o.toX(pts[i].t) + dx))); live[i].v = vy(y(pts[i].v) + dy);
         draw(live);
       }, done("Move Point"));
@@ -1656,7 +1657,32 @@ function flatBox(t, at) {
         (ok, moved) => { if (ok && moved) set(v); else el.textContent = flatText(kind, flat); });
     } }, flatText(kind, flat));
 }
+function graphCurve() {
+  const view = V.graphAuto;
+  if (!view) return null;
+  const a = Mixer.node(view.id), n = Mixer.node(view.to);
+  if (!a || !n || !Mixer.params(n).includes(view.param) || !Mixer.drivers(n.id, view.param).some((c) => c.from === a.id)) return null;
+  const [lo, hi, unit] = Mixer.range(n, view.param), scale = unit === "pan" ? 100 : 1;
+  const clips = S.session.tracks.flatMap((t) => t.clips);
+  const clip = clips.find((c) => c.id === view.clip);
+  const points = clip ? clip.automation?.[a.id] || [] : a.points;
+  const frozen = !!Mixer.trackOf(Mixer.owner(n))?.frozen;
+  return { view, a, n, clip, clips, points, frozen, range: { lo: lo * scale, hi: hi * scale, unit: unit ? " " + unit : "" },
+    kind: unit === "on" ? "mute" : "parameter", def: (view.param === "amount" ? n.amount : n.params[view.param]) * scale };
+}
 function autoBar() {
+  const graph = graphCurve();
+  if (graph) {
+    const { view, a, n, clip, clips, frozen } = graph;
+    const available = clips.filter((c) => c === clip || c.automation?.[a.id]?.length || S.edit.selectedClips.has(c.id));
+    return [h("span", { cls: "info" }, Mixer.label(n) + " · " + view.param),
+      h("button", { cls: "tbtn" + (!clip ? " on" : ""), onclick: () => { delete view.clip; render(); } }, "Arrangement"),
+      h("button", { cls: "tbtn" + (clip ? " on" : ""), disabled: !available.length,
+        title: available.length ? "Choose a clip for this curve" : "Select a clip in the timeline",
+        onclick: (e) => choose(e, available.map((c) => c.id), clip?.id, (id) => { view.clip = id; render(); }, (id) => available.find((c) => c.id === id).name) }, clip ? "Follow clip · " + clip.name : "Follow clip"),
+      frozen ? h("span", {}, "Frozen") : null];
+  }
+
   const t = autoTrack();
   if (!t) return [];
   const at = picked(t), off = t.mixer.automation === "Off";
@@ -1753,6 +1779,14 @@ function drawGains(lane, t, at) {
 }
 const autoY = (k, v) => `calc(${AE_PAD}px + (100% - ${AE_PAD * 2}px) * ${(k.hi - v) / (k.hi - k.lo)})`;
 function autoBox() {
+  const graph = graphCurve();
+  if (graph) {
+    const k = graph.range, values = graph.kind === "mute" ? [1, 0] : [k.hi, (k.hi + k.lo) / 2, k.lo];
+    return h("div", { cls: "autoed" + (graph.frozen ? " frozen" : "") },
+      h("div", { cls: "ae-left" }, h("div", { cls: "ae-scale" }, ...values.map((v) => h("span", { style: { top: autoY(k, v) } }, +v.toFixed(2) + k.unit)))),
+      h("div", { cls: "lane auto-lane" }, ...values.map((v) => h("div", { cls: "ae-line", style: { top: autoY(k, v) } }))));
+  }
+
   const t = autoTrack();
   if (!t) return h("div", {});
   const param = picked(t).kind, k = CURVES[param];
@@ -1760,12 +1794,39 @@ function autoBox() {
     h("div", { cls: "ae-left" }, stack(t), h("div", { cls: "ae-scale" }, ...TICKS[param].map(([v, label]) => h("span", { style: { top: autoY(k, v) } }, label)))),
     h("div", { cls: "lane auto-lane" }, ...TICKS[param].map(([v]) => h("div", { cls: "ae-line" + (v === 0 ? " zero" : ""), style: { top: autoY(k, v) } }))));
 }
+function drawGraphCurve(lane, graph) {
+  const { a, clip, points, frozen, kind, range, def } = graph, offset = clip?.start ?? 0;
+  const end = clip?.length ?? Infinity, width = lane.clientWidth, height = lane.clientHeight - AE_PAD * 2;
+  const toX = (t) => sx(t + offset), toT = (x) => Math.max(0, Math.min(end, Math.round(xs(x) - offset)));
+  const options = { host: lane, kind, range, def, top: AE_PAD, h: height, width, t0: 0 };
+  if (clip) {
+    lane.append(h("div", { cls: "ghost", style: { left: sx(offset) + "px", width: (sx(offset + end) - sx(offset)) + "px" } }, clip.name));
+    makeCurve({ ...options, pts: a.points, toX: sx, toT: (x) => Math.max(0, xs(x)), t1: Infinity });
+    lane.lastElementChild.classList.add("arrangement-ghost");
+  }
+  const cv = makeCurve({ ...options, pts: points, toX, toT, t1: end,
+    commit: (pts, label) => d("graph.automation_points", { node: a.id, clip: clip?.id, points: kind === "mute" ? pts.map((p) => ({ ...p, v: Math.round(p.v), c: 0 })) : pts, label }, "automation editor") });
+  if (clip) lane.lastElementChild.style.clipPath = `inset(0 ${Math.max(0, width - toX(end))}px 0 ${Math.max(0, toX(0))}px)`;
+  lane.append(h("div", { cls: "playhead", style: { left: sx(S.transport.playhead) + "px" } }));
+  lane.onmousedown = (e) => {
+    if (e.button !== 0 || frozen) return;
+    const r = lane.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (x >= toX(0) && x <= toX(end)) {
+      const hit = cv.hit(x, y);
+      if (hit || e.shiftKey) return cv.down(e, x, y, hit);
+    }
+    d("transport.locate", { at: Math.max(0, snap(xs(x))) }, "automation editor");
+  };
+}
+
 // Runs once the panel is in the page: it needs the ruler's place and the lane's size.
 function drawAutoEditor() {
   const box = $("#bottom .autoed"), ruler = $(".ruler-lanes"), t = autoTrack();
   if (!box || !ruler || !t) return;
   const r = ruler.getBoundingClientRect();
   box.style.gridTemplateColumns = `${r.left - box.getBoundingClientRect().left}px ${r.width}px 1fr`;
+  const graph = graphCurve();
+  if (graph) return drawGraphCurve(box.querySelector(".auto-lane"), graph);
   const lane = box.querySelector(".auto-lane"), at0 = picked(t), param = at0.kind, sel = S.edit.selection, spp = S.view.samplesPerPx;
   lane.append(...[...document.querySelectorAll("#tracks-scroll .gridline")].slice(0, 400).filter((g, i, all) => all.findIndex((x) => x.style.left === g.style.left) === i).map((g) => g.cloneNode()));
   if (sel.end > sel.start) lane.append(h("div", { cls: "selrange", style: { left: sx(sel.start) + "px", width: (sel.end - sel.start) / spp + "px" } }));

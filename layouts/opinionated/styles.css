@@ -701,3 +701,9 @@ button.hb.rec { padding: 0; }
 .gnode .gparam.gctlin.hit { animation: ctlhit .6s ease-out; }
 @keyframes ctlhit { from { background: #d98cd0; color: #111; box-shadow: 0 0 10px #d98cd0; } }
 .gworld > .gnode.t-device { z-index: 3; box-shadow: 0 4px 14px #000c; }
+
+.auto-lane .arrangement-ghost { opacity: .35; }
+.auto-lane .arrangement-ghost circle { display: none; }
+.gworld > .auto-attached { box-sizing: border-box; min-width: 0; }
+.auto-attached .ghead { min-width: 0; overflow: hidden; }
+.auto-attached .gtag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

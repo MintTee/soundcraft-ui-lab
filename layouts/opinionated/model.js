@@ -92,12 +92,13 @@ const Mixer = (() => {
 
   // ---------------- values and levels ----------------
   const ENVS = new Map(); // envelope node -> how loud it hears now, 0..1
-  function curve(points, at) {
+  function curve(points, at, span, stepped) {
     const i = points.findIndex((p) => p.t > at);
     if (i === 0) return points[0].v;
     if (i < 0) return points[points.length - 1].v;
     const a = points[i - 1], b = points[i];
-    return a.v + (b.v - a.v) * (at - a.t) / (b.t - a.t);
+    const u = (at - a.t) / (b.t - a.t);
+    return stepped ? a.v : a.v + (b.v - a.v) * u + (a.c || 0) * 2 * u * (1 - u) * span;
   }
   // A parameter now: its own value, replaced by automation, then moved by the other drivers
   // (a percentage is scaled, a level or a pan is added to).
@@ -105,7 +106,17 @@ const Mixer = (() => {
     const [lo, hi, unit] = range(n, param);
     let v = param === "amount" ? n.amount : n.params[param];
     const ds = drivers(n.id, param).map((c) => ({ c, s: node(c.from) }));
-    for (const { c, s } of ds) if (s.type === "automation" && !c.fromParam && s.points.length) v += (curve(s.points, at) / (unit === "pan" ? 100 : 1) - v) * s.amount / 100;
+    for (const { c, s } of ds) {
+      if (s.type !== "automation" || c.fromParam) continue;
+      const clip = S.session.tracks.flatMap((t) => t.clips).find((clip) =>
+        clip.automation?.[s.id]?.length && at >= clip.start && at < clip.start + clip.length);
+      const points = clip ? clip.automation[s.id] : s.points;
+      if (!points.length) continue;
+      const time = clip ? at - clip.start : at;
+      const scale = unit === "pan" ? 100 : 1;
+      const next = curve(points, time, (hi - lo) * scale, unit === "on") / scale;
+      v += (next - v) * s.amount / 100;
+    }
     for (const { c, s } of ds) {
       if (s.type === "device" || (s.type === "automation" && !c.fromParam)) continue; // a device writes the value itself
       let x, amount = 1;
@@ -626,6 +637,15 @@ const Mixer = (() => {
           const on = !soloed(n) || (p.exclusive && g().nodes.some((x) => x !== n && soloed(x)));
           if (p.exclusive) g().nodes.forEach((x) => { if (trackOf(x)) trackOf(x).mixer.solo = false; });
           t.mixer.solo = on;
+        });
+      },
+      "graph.automation_points": (p) => {
+        const a = node(p.node), clip = p.clip === undefined ? null : S.session.tracks.flatMap((t) => t.clips).find((c) => c.id === p.clip);
+        if (a?.type !== "automation" || (p.clip !== undefined && !clip)) return fail("automation source unavailable");
+        const points = p.points.map(({ t, v, c }) => ({ t: Math.round(t), v, c: c || 0 })).sort((x, y) => x.t - y.t);
+        return step(p.label || "Edit Automation", () => {
+          if (clip) clip.automation = { ...clip.automation, [a.id]: points };
+          else a.points = points;
         });
       },
       "graph.automate": (p) => {

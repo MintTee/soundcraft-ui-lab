@@ -64,7 +64,11 @@ const Core = (() => {
   const findClip = (id) => state.session.tracks.flatMap((t) => t.clips.map((c) => [t, c])).find(([, c]) => c.id === id);
 
   // Clip markers are relative to the clip start: when the start moves, they stay on their audio.
-  function shiftMarkers(c, by) { if (c.markers) c.markers = c.markers.map((m) => ({ ...m, t: m.t - by })); }
+  function shiftMarkers(c, by) {
+    if (c.markers) c.markers = c.markers.map((m) => ({ ...m, t: m.t - by }));
+    if (c.automation) c.automation = Object.fromEntries(Object.entries(c.automation).map(([id, points]) =>
+      [id, points.map((point) => ({ ...point, t: point.t - by }))]));
+  }
   function snapshot(label) {
     state.undo.push({ label, before: structuredClone(state.session) });
     if (state.undo.length > 64) state.undo.shift();
@@ -143,7 +147,7 @@ const Core = (() => {
       const dest = items.map(([t, c]) => [t, c, vis[vis.indexOf(t) + shift]]);
       if (dest.some(([t, , to]) => !to || to.kind !== t.kind)) return { ok: false, note: "no track of the same kind there" };
       snapshot("Move Clips");
-      if (state.transport.oneCursor) followAutomation(dest, by);
+      if (state.transport.oneCursor && !state.session.graph) followAutomation(dest, by);
       for (const [t, c, to] of dest) {
         c.start += by;
         if (to !== t) { t.clips.splice(t.clips.indexOf(c), 1); to.clips.push(c); }
