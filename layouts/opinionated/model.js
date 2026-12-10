@@ -14,13 +14,14 @@ const Mixer = (() => {
     Makeup: [0, 24, "dB"], "Low gain": [-12, 12, "dB"], "3 kHz gain": [-12, 12, "dB"], "High gain": [-12, 12, "dB"], Drive: [0, 24, "dB"], Ceiling: [-12, 0, "dB"] };
   // primary: the parameter shown on the node, and the one the Edit window automates.
   const TYPES = {
-    track: { name: "Track", ins: [], out: "sound", root: true },
+    track: { name: "Track", ins: ["in"], out: "sound", root: true },
     bus: { name: "Bus", ins: ["in"], out: "sound", root: true },
     master: { name: "Master", ins: ["in"], root: true },
     gain: { name: "Gain", ins: ["in"], out: "sound", acts: true, params: { level: 0 }, primary: "level" },
     pan: { name: "Pan", ins: ["in"], out: "sound", acts: true, params: { pan: 0 }, primary: "pan" },
     mute: { name: "Mute", ins: ["in"], out: "sound", acts: true, params: { muted: 0 }, primary: "muted" },
     polarity: { name: "Polarity", ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
+    mic: { name: "Demo microphone", ins: [], out: "sound", params: {} },
     device: { name: "MIDI device", ins: [], out: "notes", params: {} },
     instrument: { name: "Instrument", ins: ["in"], takes: "notes", out: "sound", acts: true, params: {}, primary: "amount" },
     plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
@@ -39,7 +40,7 @@ const Mixer = (() => {
   // Three kinds of signal: notes, sound and control. An instrument track sends notes.
   const notesTrack = (t) => t?.kind === "Instrument" || t?.kind === "Midi";
   const outOf = (n) => (n.type === "track" && notesTrack(trackOf(n)) ? "notes" : n.type === "master" ? "sound" : TYPES[n.type].out); // the Master feeds its own line
-  const inOf = (n) => (TYPES[n.type].ins.length ? TYPES[n.type].takes || "sound" : null);
+  const inOf = (n) => (TYPES[n.type].ins.length ? (n.type === "track" ? outOf(n) : TYPES[n.type].takes || "sound") : null);
   const isNotes = (c) => !c.param && outOf(node(c.from)) === "notes";
   const fits = (a, b) => !!outOf(a) && outOf(a) === inOf(b);
   // soundIn and soundOut are what flows along a line: note cables too.
@@ -139,7 +140,11 @@ const Mixer = (() => {
       const port = (p) => Math.sqrt(soundIn(id).filter((c) => c.port === p && !c.mute && (n.type === "envelope" || open(c))).reduce((s, c) => s + visit(c.from) ** 2, 0));
       let l;
       if (n.type === "device") l = n.held.length ? 0.8 : 0;
-      else if (n.type === "track") l = source(trackOf(n));
+      else if (n.type === "mic") l = n.active ? 0.6 : 0;
+      else if (n.type === "track") {
+        const t = trackOf(n), clips = source(t), input = t.mixer.inputMon ? port("in") : 0;
+        l = notesTrack(t) ? Math.max(clips, input) : Math.hypot(clips, input);
+      }
       else if (n.type === "crossfader") { const k = value(n, "position", at) / 100 * act; l = port("a") * (1 - k) + port("b") * k; }
       else l = port("in") * (n.type === "instrument" ? act : 1);
       if (n.type === "gain") l *= 10 ** (value(n, "level", at) * act / 40);
@@ -248,7 +253,8 @@ const Mixer = (() => {
     n.unplugged = p.kind === "plug" && !p.value;
     if (p.kind === "plug") { n.held = []; return done; }
     const pad = p.kind === "note" && p.channel === 10, key = p.kind === "cc" ? "cc" + p.num : pad ? "pad" + p.num : null;
-    const hold = (on) => { n.held = n.held.filter((x) => x !== p.num).concat(on ? [p.num] : []); };
+    const note = p.channel * 128 + p.num;
+    const hold = (on) => { n.held = n.held.filter((x) => x !== note).concat(on ? [note] : []); };
     if (!key) { hold(p.value > 0); return done; }
     let c = n.controls.find((x) => x.key === key);
     if (!c) {
@@ -439,8 +445,9 @@ const Mixer = (() => {
           cable(a.id, b.id, { param: p.param, fromParam: p.fromParam });
         });
       }
-      if (!fits(a, b)) return fail(outOf(a) === "notes" ? "notes go into an instrument" : inOf(b) === "notes" ? "an instrument takes notes, not sound" : "sound goes from an output to an input");
+      if (!fits(a, b)) return fail("connect matching audio or MIDI ports");
       const port = p.port || TYPES[b.type].ins.find((q) => !soundIn(b.id).some((c) => c.port === q)) || inPort(b);
+      if (!TYPES[b.type].ins.includes(port)) return fail("no such input port");
       const had = soundOut(a.id).find((c) => c.to === b.id && c.port === port);
       if (had) return step("Disconnect", () => drop(had));
       // A copy into a bus gets its own level; drawing it again takes that level out.
@@ -538,6 +545,12 @@ const Mixer = (() => {
       "graph.route": route,
       // What a device sends is playing, not editing: no undo step.
       "midi.input": receive,
+      "graph.mic_signal": (p) => {
+        const n = node(p.node);
+        if (n?.type !== "mic") return fail("no such microphone");
+        n.active = !n.active;
+        return { active: n.active };
+      },
       "midi.rename": (p) => { const n = node(p.node); return n?.type === "device" ? step("Rename Control", () => { n.names[p.key] = p.name; remember(n); }) : fail("not a device"); },
       "midi.reorder": (p) => {
         const n = node(p.node), c = n?.controls?.find((x) => x.key === p.key);
