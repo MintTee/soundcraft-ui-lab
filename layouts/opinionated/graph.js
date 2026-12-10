@@ -1,7 +1,7 @@
 // SoundCraft Opinionated: the Mix window. This file only draws Mixer (model.js) and sends it commands;
 // node positions, what is open and what the panel holds are the only things it keeps.
 const M = Mixer;
-const G = { pos: {}, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, panel: null, open: new Set(), sel: new Set(), dockH: 0 };
+const G = { pos: {}, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, views: [], view: 0, dockDrag: null, open: new Set(), sel: new Set(), dockH: 0 };
 const gr = () => S.session.graph;
 const mixTracks = () => S.session.tracks.filter((t) => !t.hidden && t.kind !== "Folder");
 const groups = () => S.session.tracks.filter((t) => t.kind === "Folder");
@@ -44,7 +44,7 @@ function editParam(n, param) {
 function openNode(n) {
   const type = M.TYPES[n.type];
   if (n.type === "automation") { const c = gr().cables.find((x) => x.from === n.id && x.param); if (c) { V.graphAuto = { id: n.id, to: c.to, param: c.param }; V.bottom = "automation"; d("window.edit", {}, "node"); } return; }
-  if (n.type === "plugin") return d("demo.plugin_window", { track: M.owner(n) ? M.label(M.owner(n)) : "Graph", plugin: n.plugin }, "node");
+  if (n.type === "plugin" || n.type === "instrument") return d("demo.plugin_window", { track: M.owner(n) ? M.label(M.owner(n)) : "Graph", plugin: n.plugin }, "node");
   if (type.primary) return typeParam(n, type.primary);
 }
 
@@ -579,8 +579,8 @@ function nodeDown(e, n) {
   const find = (ev) => {
     moving.forEach((el) => el.classList.add("dragging"));
     if (overPanel(ev)) {
-      const keys = mine.length ? mine.map((x) => x.id + ":level") : home ? [n.id + ":level"] : [];
-      return keys.length ? { say: mine.length ? "Add the stack to the panel" : "Add to the panel", keep: true, run: () => pinMany(keys) } : null;
+      const section = panelSectionAt(ev), selected = G.sel.has(n.id) ? [...G.sel].map(M.node).filter(Boolean) : [n];
+      return { say: "Pin to " + section.name, keep: true, run: () => pinMany(selected.map(nodeKey), section) };
     }
     const el = document.elementsFromPoint(ev.clientX, ev.clientY).map((x) => x.closest("#gworld .gnode, #gworld .gslot")).find((x) => x && !ids.includes(+x.dataset.node) && !moving.includes(x));
     if (el) {
@@ -686,12 +686,12 @@ function pillDown(e, n, p) {
   e.stopPropagation(); closeMenus();
   if (e.detail === 2) return typeParam(n, p);
   rubber(e, anchor(e.currentTarget, "right"), "gctl link", (ev) => {
-    if (overPanel(ev)) return { panel: true, say: "Add to the panel" };
+    if (overPanel(ev)) return { panel: panelSectionAt(ev), say: "Pin parameter" };
     const to = aimAt(ev, n.id);
     return to && { ...to, say: to.pill ? `${p} drives ${M.label(M.node(to.id))} ${to.param}` : `Drive a parameter of ${M.label(M.node(to.id))}` };
   }, (to, ev) => {
     if (!to) return;
-    if (to.panel) return pin(n.id + ":" + p, true);
+    if (to.panel) return pinMany([n.id + ":" + p], to.panel);
     const link = (param) => d("graph.connect", { from: n.id, fromParam: p, to: to.id, param }, "parameter drag");
     if (to.pill) link(to.param); else paramChoice(M.node(to.id), ev, link);
   });
@@ -750,7 +750,8 @@ function nodeMenu(e, n) {
     M.outOf(n) === "sound" ? { label: "Add after", items: addable((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
     M.outOf(n) === "notes" ? { label: M.mainOut(n.id) ? "Layer an instrument" : "Add an instrument", items: instruments((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
     n.type === "instrument" ? { label: "Replace with", items: M.INSTRUMENTS.map((p) => item(p, run("graph.replace", { plugin: p }), p === n.plugin)) } : null,
-    type.acts ? { label: "Add to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
+    item("Pin node to panel", () => pinMany([nodeKey(n)])),
+    type.acts ? { label: "Pin parameter to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
     type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), () => true) } : null,
     n.type === "automation" ? item("Edit the curve", () => openNode(n)) : null,
     n.type === "automation" && automationLink(n) && G.pos[n.id] ? item("Snap above target", () => { delete G.pos[n.id]; render(); }) : null,
@@ -903,7 +904,12 @@ tick = function () {
 // Any parameter, side by side as faders. It starts with every track's fader.
 const POS = (db) => ((db + 90) / 102) ** 2.3; // fader taper: 0 dB at 75 % of the travel
 const DB = (pos) => Math.max(-90, Math.min(12, pos ** (1 / 2.3) * 102 - 90));
-const parse = (key) => { const [id, param] = key.split(":"), n = M.node(+id); return n && M.params(n).includes(param) ? { n, param } : null; };
+const nodeKey = (n) => n.type === "gain" ? n.id + ":level" : String(n.id);
+const parse = (key) => {
+  const split = key.indexOf(":"), n = M.node(+(split < 0 ? key : key.slice(0, split)));
+  const param = split < 0 ? null : key.slice(split + 1);
+  return n && (param === null || M.params(n).includes(param)) ? { n, param } : null;
+};
 function defaultPanel() {
   const into = (r) => M.line(r.id).exit?.to, keys = [], done = new Set();
   // The Edit window's order; a bus stands where its first input is.
@@ -922,16 +928,90 @@ function defaultPanel() {
   roots.filter((r) => r.type === "master").forEach(take);
   return keys;
 }
-const panelKeys = () => (G.panel || defaultPanel()).filter(parse);
+const newSection = (name, keys = []) => ({ name, keys });
+function seedViews() {
+  const root = (name) => {
+    const track = S.session.tracks.find((t) => t.name === name);
+    return track && M.rootOf(track.id);
+  };
+  const chain = (name) => { const n = root(name); return n ? M.line(n.id).nodes : []; };
+  const synth = chain("Lead").find((n) => n.type === "instrument");
+  const sweep = synth && M.automationOf(synth, "Cutoff");
+  const plugins = (name) => chain(name).filter((n) => n.type === "plugin");
+  const faders = defaultPanel();
+  G.views = [
+    { name: "All Faders", sections: [newSection("Mixer", faders)], knownFaders: new Set(faders) },
+    { name: "Synth FX", sections: [
+      newSection("Lead", [synth, sweep].filter(Boolean).map(nodeKey)),
+      newSection("Processing", [...plugins("Synths"), ...plugins("Delay")].map(nodeKey)),
+    ] },
+  ];
+}
+const dockView = () => G.views[G.view];
+const panelKeys = () => dockView().sections.flatMap((section) => section.keys).filter(parse);
+const panelSectionAt = (e) => dockView().sections[+under(e, "[data-dock-section]")?.dataset.dockSection] || dockView().sections[0];
 function pin(key, on) {
   if (on) return pinMany([key]);
-  G.panel = panelKeys().filter((k) => k !== key);
+  for (const section of dockView().sections) section.keys = section.keys.filter((k) => k !== key);
   render();
 }
-function pinMany(keys) {
-  G.panel = [...panelKeys().filter((k) => !keys.includes(k)), ...keys];
+function pinMany(keys, section = dockView().sections[0]) {
+  const fresh = [...new Set(keys)].filter((key) => parse(key) && !panelKeys().includes(key));
+  if (!fresh.length) return;
+  section.keys.push(...fresh);
   render();
-  $(".gstrips").scrollLeft = 1e6; // the new strips are the last ones
+  $(`[data-dock-section="${dockView().sections.indexOf(section)}"] [data-dock-key]:last-child`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function locatePinned(n) {
+  const p = centre(nodeAt(n.id)), box = $("#center");
+  G.fit = false;
+  G.pan = { x: box.clientWidth / 2 - p.x * G.zoom, y: box.clientHeight / 2 - p.y * G.zoom };
+  G.sel = new Set([n.id]);
+  selectRoots();
+}
+function dockDragHandle(key, section) {
+  return h("span", { cls: "gdock-grip", title: "Drag to reorder or move to another section", draggable: "true",
+    ondragstart: (e) => { G.dockDrag = { key, section }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", key); },
+    ondragend: () => { G.dockDrag = null; } }, "⋮⋮");
+}
+function dockDrop(e, section, before) {
+  if (!G.dockDrag) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.type === "dragover") { e.dataTransfer.dropEffect = "move"; return; }
+  const { key, section: from } = G.dockDrag;
+  G.dockDrag = null;
+  if (key === before) return;
+  from.keys.splice(from.keys.indexOf(key), 1);
+  section.keys.splice(before ? section.keys.indexOf(before) : section.keys.length, 0, key);
+  render();
+}
+function dockCard(key, section) {
+  const { n, param } = parse(key);
+  const el = param === null ? nodeCard(n) : strip(key);
+  el.dataset.dockKey = key;
+  el.prepend(dockDragHandle(key, section));
+  el.addEventListener("dragover", (e) => dockDrop(e, section, key));
+  el.addEventListener("drop", (e) => dockDrop(e, section, key));
+  return el;
+}
+function nodeCard(n) {
+  const owner = M.trackOf(M.owner(n)), auto = n.type === "automation";
+  const controls = auto ? [automationPreview(n), h("span", { cls: "ga-description" }, about(n))] : M.params(n).map((param) => {
+    const [min, max, unit] = M.range(n, param);
+    const value = base(n, param), out = h("output", {}, fmt(unit, value));
+    return h("label", { cls: "gdock-control" }, h("span", {}, M.paramName(n, param)), out,
+      h("input", { type: "range", min, max, step: STEP[unit], value,
+        oninput: (e) => { out.textContent = fmt(unit, +e.currentTarget.value); },
+        onchange: (e) => setParam(n, param, +e.currentTarget.value) }));
+  });
+  const open = auto || n.type === "plugin" || n.type === "instrument";
+  return h("div", { cls: "gstrip gdock-node" },
+    h("span", { cls: "gx", title: "Remove from view", onclick: () => pin(nodeKey(n), false) }, "×"),
+    h("button", { cls: "gsname", title: "Locate in Mix", style: { borderColor: colorOf(n) }, onclick: () => locatePinned(n) }, (auto ? "A · " : "") + M.label(n)),
+    owner && owner !== M.trackOf(n) ? h("span", { cls: "gtag" }, owner.name) : null,
+    isRoot(n) ? h("div", { cls: "btns mini" }, ...smbOf(n)) : null,
+    h("div", { cls: "gdock-controls" }, ...controls),
+    open ? h("button", { cls: "tbtn", onclick: () => openNode(n) }, auto ? "Edit curve" : "Open device") : null);
 }
 function strip(key) {
   const { n, param } = parse(key), root = param === "level" ? M.faderTrack(n) : null, t = root && M.trackOf(root);
@@ -961,7 +1041,7 @@ function strip(key) {
   const into = !t && stackBus(n, true); // a copy into a bus is named after its source
   return h("div", { cls: "gstrip" + (G.sel.has(n.id) || (root && G.sel.has(root.id)) ? " sel" : "") + (root?.type === "master" ? " master-strip" : "") + (t ? "" : " other") },
     h("span", { cls: "gx", title: "Remove from the panel", onclick: () => pin(key, false) }, "×"),
-    h("div", { cls: "gsname", style: { borderColor: colorOf(n) }, title: t ? t.name : `${M.label(M.owner(n) || n)} · ${n.name} ${param}`, onclick: () => { G.sel = new Set([(root || n).id]); selectRoots(); } }, t ? t.name : into ? sourceName(n) : n.name),
+    h("div", { cls: "gsname", style: { borderColor: colorOf(n) }, title: t ? t.name : `${M.label(M.owner(n) || n)} · ${n.name} ${param}`, onclick: () => locatePinned(n) }, t ? t.name : into ? sourceName(n) : n.name),
     h("div", { cls: "btns mini" }, ...buttons),
     h("div", { cls: "gtop" }, pan ? h("input", { type: "range", min: -1, max: 1, step: 0.05, value: pan.params.pan, title: "Pan", onchange: (e) => d("graph.set", { node: pan.id, param: "pan", value: +e.target.value }, "panel") }) : null,
       t ? null : h("span", { cls: "gtag" }, into && param === "level" ? "→ " + M.label(into) : `${M.owner(n) ? M.label(M.owner(n)) + " " : ""}${param}`)),
@@ -987,10 +1067,45 @@ renderBottom = function () {
   el.className = "bottom gdock";
   el.style.height = G.dockH ? clampDock(G.dockH) + "px" : "";
   const left = $(".gstrips")?.scrollLeft || 0;
-  el.replaceChildren(h("div", { cls: "gsplit", title: "Drag to resize the faders, double-click to reset", onmousedown: dockSplit }),
-    h("div", { cls: "gdock-head" }, h("b", {}, "Panel"), h("span", {}, G.panel ? "your selection · drag any value here" : "all track faders · drag any value here"),
-      G.panel ? h("button", { cls: "tbtn", title: "Back to every track fader", onclick: () => { G.panel = null; render(); } }, "All track faders") : null),
-    h("div", { cls: "gstrips" }, ...panelKeys().map(strip)));
+  const view = dockView();
+  if (view.knownFaders) {
+    for (const key of defaultPanel()) {
+      if (view.knownFaders.has(key)) continue;
+      view.knownFaders.add(key);
+      if (!panelKeys().includes(key)) view.sections[0].keys.push(key);
+    }
+  }
+  const rename = (what, current, apply) => valueBox(what, current, (text) => {
+    const name = text.trim();
+    if (!name) return { ok: false };
+    apply(name);
+    render();
+    return { ok: true };
+  });
+  const viewMenu = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    menu([
+      item("Rename view…", () => rename("View name", view.name, (name) => { view.name = name; })),
+      item("Add section…", () => rename("Section name", "", (name) => view.sections.push(newSection(name)))),
+      G.view === 0 ? null : item("Remove view", () => { G.views.splice(G.view, 1); G.view = 0; render(); }),
+    ], rect.left, rect.bottom);
+  };
+  el.replaceChildren(h("div", { cls: "gsplit", title: "Drag to resize the dock, double-click to reset", onmousedown: dockSplit }),
+    h("div", { cls: "gdock-head" },
+      ...G.views.map((v, i) => h("button", { cls: "tbtn" + (i === G.view ? " on" : ""), "aria-pressed": String(i === G.view), onclick: () => { if ($(".gstrips")) $(".gstrips").scrollLeft = 0; G.view = i; render(); } }, v.name)),
+      h("button", { cls: "tbtn", title: "New view", onclick: () => rename("View name", "", (name) => { G.view = G.views.push({ name, sections: [newSection("Controls")] }) - 1; }) }, "+"),
+      h("button", { cls: "tbtn gdock-options", title: "View options", onclick: viewMenu }, "⋯")),
+    h("div", { cls: "gstrips" }, ...view.sections.map((section, i) =>
+      h("section", { cls: "gdock-section", "data-dock-section": i, ondragover: (e) => dockDrop(e, section), ondrop: (e) => dockDrop(e, section) },
+        h("button", { cls: "gdock-section-name", title: "Section options", onclick: (e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          menu([
+            item("Rename section…", () => rename("Section name", section.name, (name) => { section.name = name; })),
+            view.sections.length > 1 ? item("Remove section", () => { view.sections.splice(i, 1); render(); }) : null,
+          ], rect.left, rect.bottom);
+        } }, section.name + " ▾"),
+        h("div", { cls: "gdock-cards" }, ...section.keys.filter(parse).map((key) => dockCard(key, section)),
+          section.keys.some(parse) ? null : h("span", { cls: "gdock-empty" }, "Drop a node or parameter here"))))));
   $(".gstrips").scrollLeft = left;
 };
 const baseTabs = renderTabs;
@@ -1031,4 +1146,5 @@ drawMeters = function () {
     if (p.classList.contains("gwire")) p.style.stroke = v <= 0.01 ? "" : v > 1 ? "#ff4d4d" : `hsl(140 ${40 + 50 * v}% ${30 + 40 * v}%)`;
   });
 };
+seedViews();
 render();

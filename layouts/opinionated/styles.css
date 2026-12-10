@@ -536,7 +536,7 @@ button.hb.rec { padding: 0; }
 .gread { display: flex; gap: 5px; align-items: center; } .gdb { cursor: text; }
 .gstrip .hb.byp { width: auto; padding: 0 3px; }
 .bottom.gdock.drop { outline: 2px dashed #e0b050; outline-offset: -3px; }
-.gdock-head .tbtn { margin-left: auto; }
+.gdock-head .gdock-options { margin-left: auto; }
 .gbar .tbtn { white-space: nowrap; flex: none; }
 .hb.byp { color: #9fe0d0; border-color: #3f7a6e; } .hb.byp.on { background: #3fbfa5; color: #111; border-color: #a5f0e0; }
 .gfol.off { opacity: .5; }
@@ -550,12 +550,12 @@ button.hb.rec { padding: 0; }
 .gbar { position: absolute; left: 0; top: 0; right: 0; padding: 8px 10px; background: #1b1b1be6; display: flex; gap: 8px; align-items: center; z-index: 5; }
 .ghint { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .glasso { position: fixed; border: 1px solid #8cc4ff; background: #3d7fd030; z-index: 90; pointer-events: none; }
-.bottom.gdock { display: grid; grid-template-rows: 6px 22px 1fr; height: 266px; }
+.bottom.gdock { display: grid; grid-template-rows: 6px 28px 1fr; height: 266px; }
 .gsplit { cursor: ns-resize; background: var(--line); }
 .gsplit:hover { background: var(--accent); }
-.gdock-head { display: flex; gap: 10px; align-items: center; padding: 0 12px; color: var(--text-dim); font-size: 12px; border-bottom: 1px solid var(--line); }
+.gdock-head { display: flex; align-items: center; gap: 5px; overflow-x: auto; padding: 0 12px; color: var(--text-dim); font-size: 12px; border-bottom: 1px solid var(--line); }
 .gstrips { display: flex; gap: 4px; padding: 6px 8px; overflow-x: auto; min-height: 0; }
-.gstrip { width: 78px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid transparent; border-radius: 4px; padding: 3px; font-size: 11px; min-height: 0; }
+.gstrip { position: relative; width: 78px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid transparent; border-radius: 4px; padding: 3px; font-size: 11px; min-height: 0; }
 .gstrip.sel { border-color: #8cc4ff; }
 .gstrip.group { background: #1f1f1f; border-style: dashed; }
 .gstrip.group .gtop { gap: 6px; }
@@ -713,3 +713,20 @@ button.hb.rec { padding: 0; }
 .ga-preview polyline { fill: none; stroke: #7fd0ff; stroke-width: 1.25; vector-effect: non-scaling-stroke; }
 .ga-preview .ga-preview-reference { opacity: .35; }
 .ga-preview .ga-preview-clip { stroke: #ffd27f; }
+.gdock-head .tbtn { flex: none; }
+.gdock-section { display: flex; flex: none; flex-direction: column; min-width: 154px; padding: 0 5px 4px; background: #181b20; border: 1px solid var(--line); border-radius: 4px; }
+.gdock-section-name { align-self: flex-start; background: none; border: 0; color: var(--text-dim); padding: 3px 4px; cursor: pointer; font-size: 11px; }
+.gdock-cards { display: flex; flex: 1; min-height: 0; gap: 4px; }
+.gdock-empty { align-self: center; padding: 8px; color: var(--text-dim); font-size: 11px; }
+.gdock-grip { position: absolute; top: 0; left: 3px; z-index: 1; cursor: grab; color: var(--text-dim); opacity: 0; }
+.gstrip:hover .gdock-grip, .gdock-grip:active { opacity: 1; }
+.gstrip > .gsname { margin-inline: 8px; }
+.gstrip.gdock-node { width: 178px; align-items: stretch; padding: 4px 6px; }
+.gdock-node .gsname { background: none; border-width: 0 0 2px; color: inherit; }
+.gdock-node > .gtag { align-self: center; }
+.gdock-controls { flex: 1; min-height: 0; overflow: auto; }
+.gdock-controls .ga-preview { height: 34px; margin-block: 4px; }
+.gdock-controls .ga-description { white-space: normal; }
+.gdock-control { display: grid; grid-template-columns: 1fr auto; gap: 1px 5px; padding: 3px 4px; }
+.gdock-control output { font-family: var(--mono); color: var(--text-dim); }
+.gdock-control input[type=range] { grid-column: 1 / -1; width: 100%; }
