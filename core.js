@@ -340,6 +340,27 @@ const Core = (() => {
       t.clips.sort((x, y) => x.start - y.start);
       return { clip: id, track: t.id, start: a, end: b };
     },
+    // Demo only (SoundCraft edits one point per command): replace a clip's gain points, or a
+    // track's automation lane, in one undo step. Points {t, v, c}; c bends the next segment.
+    "clip.gain_set": (p = {}) => {
+      const [, c] = findClip(p.clip) || [];
+      if (!c) return { ok: false, note: "no clip" };
+      snapshot(p.label || "Clip Gain");
+      c.gain = p.points.map((x) => ({ t: Math.round(x.t), v: +x.v.toFixed(2), c: +(x.c || 0).toFixed(3) })).sort((a, b) => a.t - b.t);
+      return { clip: c.id, points: c.gain.length };
+    },
+    "automation.lane_set": (p = {}) => {
+      const [t] = trackRefs({ tracks: [p.track] });
+      if (!t) return { ok: false, note: "no track" };
+      snapshot(p.label || "Automation");
+      t.auto = { ...(t.auto || {}), [p.param]: p.points.map((x) => ({ t: Math.round(x.t), v: +x.v.toFixed(2), c: +(x.c || 0).toFixed(3) })).sort((a, b) => a.t - b.t) };
+      return { track: t.id, param: p.param, points: t.auto[p.param].length };
+    },
+    "track.automation_lanes": (p = {}) => {
+      const ts = trackRefs(p), on = p.open ?? !ts.every((t) => t.lanesOpen);
+      ts.forEach((t) => { t.lanesOpen = on; });
+      return { open: on };
+    },
     "midi.reverse": () => midiEdit("Reverse Notes", null, (notes, clip) => {
       const ticks = clip.length / samplesPerBeat() * 960;
       notes.forEach((n) => { n[1] = Math.max(0, Math.round(ticks - n[1] - n[2])); });

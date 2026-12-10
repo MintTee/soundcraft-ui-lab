@@ -180,6 +180,18 @@ button { font: inherit; color: inherit; }
 /* While searching clips: matches light up, the rest dim. */
 .tracks-scroll.finding .clip:not(.hit) { opacity: 0.3; }
 .clip.hit { outline: 2px solid #e0c060; outline-offset: -2px; }
+/* Curves: clip gain lines and automation lanes. */
+.curve { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 2; }
+.curve path { fill: none; stroke: #ffffff40; stroke-width: 1; }
+.curve .pt { fill: #ffd27f; } .curve .bend { fill: none; stroke: #ffd27f; stroke-width: 1; opacity: 0; }
+.clip:hover .curve path { stroke: #ffffff70; }
+.clip.curve-hot .curve path { stroke: #ffd27f; stroke-width: 2; } .clip.curve-hot .curve .bend { opacity: 1; }
+.auto-row { display: grid; grid-template-columns: var(--header-w) 1fr; height: 40px; border-bottom: 1px solid #1a1a1a; }
+.auto-head { display: flex; justify-content: space-between; align-items: center; padding: 0 8px 0 18px; background: #262a2f; font-size: 11px; color: var(--text-dim); }
+.auto-lane { height: 40px; background: #1d2024; cursor: crosshair; }
+.auto-lane .curve path { stroke: #7fd0ff; stroke-width: 1.5; } .auto-lane .curve .pt { fill: #7fd0ff; } .auto-lane .curve .bend { stroke: #7fd0ff; opacity: 0.7; }
+.track-head .autobtn { flex: none; font-size: 9px; font-weight: 700; width: 13px; text-align: center; border: 1px solid #555; border-radius: 2px; color: var(--text-dim); cursor: pointer; }
+.track-head .autobtn.on { background: #3d7fd0; border-color: #3d7fd0; color: #fff; }
 /* Files tab. */
 .ptable.files tr[draggable] { cursor: grab; }
 .ptable.files td.unused { color: #e0b050; }

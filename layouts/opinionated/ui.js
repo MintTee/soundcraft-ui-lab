@@ -247,6 +247,7 @@ function renderEdit() {
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * S.view.samplesPerPx); render(); }
   };
   drawClips();
+  drawAutoLanes();
   drawSelection();
   applyFindHighlight();
 }
@@ -389,6 +390,11 @@ function laneDown(e, t, lane) {
   V.trackFocus = false; MX.focus = false;
   const j = jointAt(e, t, lane);
   if (j) return jointDown(e, t, lane, j);
+  const gainEl = e.target.closest(".clip");
+  if (gainEl && gainEl._curve) { // the clip gain line, within 4 px
+    const r = gainEl.getBoundingClientRect(), hx = e.clientX - r.left, hy = e.clientY - r.top, hh = hy > 14 && !e.target.closest(".trim") && gainEl._curve.hit(hx, hy);
+    if (hh) return gainEl._curve.down(e, hx, hy, hh);
+  }
   if (e.target.closest(".trim")) return trimDown(e, t, e.target.closest(".clip"), e.target.classList.contains("l"));
   const vis = visTracks(), row0 = vis.indexOf(t), at0 = laneAt(e, lane), x0 = e.clientX, y0 = e.clientY;
   const clipEl = e.target.closest(".clip"), clipId = clipEl ? +clipEl.dataset.clip : null;
@@ -522,6 +528,7 @@ function trackRows(grid) {
     if (t.hidden) { hidden.push(t); continue; }
     flush();
     out.push(trackRow(t, grid));
+    if (t.lanesOpen && t.kind !== "Folder") out.push(...autoRows(t, grid));
   }
   flush();
   return out;
@@ -591,6 +598,7 @@ function trackRow(t, grid) {
     h("div", { cls: "body" + (ht <= FOLDED ? " folded" : "") },
       h("div", { cls: "namerow" },
         h("div", { cls: "name", title: "Click: select. Ctrl: add or remove. Shift: range. Then Ctrl+A: all tracks", onclick: (e) => trackClick(e, t) }, t.name),
+        t.kind !== "Folder" ? h("span", { cls: "autobtn" + (t.lanesOpen ? " on" : ""), title: "Show or hide the automation lanes (Volume, Pan)", onclick: () => d("track.automation_lanes", { tracks: [t.id] }, "track header") }, "A") : null,
         h("span", { cls: "hidebtn", title: "Hide the track (a divider keeps its place)", onclick: () => d("track.hide", { tracks: [t.id], hidden: true }, "track header") }, "hide"),
         ht <= FOLDED ? headerButtons(t, true) : null),
       ht >= 40 ? headerButtons(t) : null,
@@ -631,7 +639,10 @@ function trackRow(t, grid) {
     lane.classList.toggle("joint-on", !!j);
     lane.querySelector(".joint")?.remove();
     if (j) lane.append(h("div", { cls: "joint", style: { left: sx(j[1].start) + "px" } }));
-    lane.style.cursor = j ? "col-resize" : e.target.closest(".cbar") ? "grab" : movableAt(t, laneAt(e, lane)) ? "grab" : "";
+    const ce = e.target.closest(".clip"), cr = ce && ce.getBoundingClientRect(), gh = ce && ce._curve && e.clientY - cr.top > 14 && ce._curve.hit(e.clientX - cr.left, e.clientY - cr.top);
+    document.querySelectorAll(".clip.curve-hot").forEach((x) => x !== ce && x.classList.remove("curve-hot"));
+    if (ce) ce.classList.toggle("curve-hot", !!gh);
+    lane.style.cursor = gh ? (gh.type === "line" ? "copy" : "grab") : j ? "col-resize" : e.target.closest(".cbar") ? "grab" : movableAt(t, laneAt(e, lane)) ? "grab" : "";
   };
   lane.onmouseleave = () => { if (!dragging) { lane.classList.remove("joint-on"); lane.querySelector(".joint")?.remove(); } };
   const f = folderOf(t);
@@ -658,6 +669,7 @@ function env(name, s) {
 function drawClips() {
   document.querySelectorAll(".clip").forEach((el) => {
     const t = S.session.tracks.find((x) => x.id === +el.dataset.track), c = t.clips.find((x) => x.id === +el.dataset.clip);
+    if (c.kind !== "Midi") addGainCurve(el, t, c);
     const cv = el.querySelector("canvas"), w = Math.max(1, el.clientWidth), ht = el.clientHeight;
     cv.width = w; cv.height = ht;
     const g = cv.getContext("2d");
@@ -724,6 +736,117 @@ function renderBottom() {
   el.replaceChildren(h("div", { cls: "doctab" }, title), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
 }
+// ---- Curves without a tool: clip gain lines and automation lanes ----
+// Points {t, v, c}: t in samples, v in the curve's unit, c the bend of the segment to the
+// next point (-1..1): each segment is a 3-point curve through its ends and a bend handle at
+// its middle. Gestures: click the line to add a point; drag a point; drag a segment up/down;
+// drag the middle handle to bend; double-click or Alt-click a point to delete it. In an
+// automation lane, a drag on empty space draws freehand. One commit per gesture.
+const CURVES = { volume: { lo: -60, hi: 12, unit: " dB", name: "Volume" }, pan: { lo: -100, hi: 100, unit: "", name: "Pan" }, gain: { lo: -60, hi: 12, unit: " dB", name: "Clip gain" } };
+const SVGNS = "http://www.w3.org/2000/svg";
+function curveAt(pts, t, def, span) {
+  if (!pts.length) return def;
+  if (t <= pts[0].t) return pts[0].v;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (t <= b.t) { const u = (t - a.t) / Math.max(1, b.t - a.t); return a.v + (b.v - a.v) * u + (a.c || 0) * 4 * u * (1 - u) * span / 2; }
+  }
+  return pts[pts.length - 1].v;
+}
+// o: {host, kind, pts, def, top, h, width, toX, toT, t0, t1, commit(pts, label), freehand}
+function makeCurve(o) {
+  const k = CURVES[o.kind], span = k.hi - k.lo;
+  const y = (v) => o.top + (k.hi - v) / span * o.h, vy = (yy) => Math.min(k.hi, Math.max(k.lo, k.hi - (yy - o.top) / o.h * span));
+  const at = (pts, t) => Math.min(k.hi, Math.max(k.lo, curveAt(pts, t, o.def, span)));
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "curve " + o.kind);
+  const draw = (pts) => {
+    let dd = "";
+    for (let x = 0; x <= o.width + 3; x += 3) dd += `${dd ? "L" : "M"}${x},${y(at(pts, o.toT(x))).toFixed(1)}`;
+    const marks = pts.map((p) => `<circle class="pt" cx="${o.toX(p.t)}" cy="${y(p.v)}" r="3"/>`).join("")
+      + pts.slice(0, -1).map((p, i) => { const m = (p.t + pts[i + 1].t) / 2; return `<circle class="bend" cx="${o.toX(m)}" cy="${y(at(pts, m))}" r="2.5"/>`; }).join("");
+    svg.innerHTML = `<path d="${dd}"/>${marks}`;
+  };
+  draw(o.pts);
+  o.host.append(svg);
+  const hit = (x, yy, pts = o.pts) => {
+    for (let i = 0; i < pts.length; i++) if (Math.abs(o.toX(pts[i].t) - x) <= 5 && Math.abs(y(pts[i].v) - yy) <= 5) return { type: "point", i };
+    for (let i = 0; i < pts.length - 1; i++) { const m = (pts[i].t + pts[i + 1].t) / 2; if (Math.abs(o.toX(m) - x) <= 5 && Math.abs(y(at(pts, m)) - yy) <= 5) return { type: "bend", i }; }
+    return Math.abs(yy - y(at(pts, o.toT(x)))) <= 4 ? { type: "line" } : null;
+  };
+  const down = (e, x, yy, hh) => {
+    e.preventDefault(); e.stopPropagation();
+    const pts = o.pts.map((p) => ({ ...p }));
+    let live = pts;
+    const done = (label) => (ok, moved) => { if (ok && moved) o.commit(live, label); else draw(o.pts); };
+    if (!hh) { // freehand (automation lanes)
+      const drawn = [];
+      return follow(e, (dx, dy) => {
+        const t = o.toT(x + dx);
+        if (!drawn.length || Math.abs(o.toX(drawn[drawn.length - 1].t) - (x + dx)) >= 6) drawn.push({ t, v: vy(yy + dy), c: 0 });
+        const lo = Math.min(...drawn.map((p) => p.t)), hi = Math.max(...drawn.map((p) => p.t));
+        live = [...pts.filter((p) => p.t < lo || p.t > hi), ...drawn.map((p) => ({ ...p }))].sort((a, b) => a.t - b.t);
+        draw(live);
+      }, done("Draw Automation"));
+    }
+    if (hh.type === "point") {
+      const i = hh.i;
+      if (e.detail === 2 || e.altKey) return o.commit(pts.filter((_, j) => j !== i), "Delete Point");
+      return follow(e, (dx, dy) => {
+        live = pts.map((p) => ({ ...p }));
+        const lo = i ? pts[i - 1].t + 1 : o.t0, hi = i < pts.length - 1 ? pts[i + 1].t - 1 : o.t1;
+        live[i].t = Math.min(hi, Math.max(lo, o.toT(o.toX(pts[i].t) + dx))); live[i].v = vy(y(pts[i].v) + dy);
+        draw(live);
+      }, done("Move Point"));
+    }
+    if (hh.type === "bend") {
+      const i = hh.i, a = pts[i], b = pts[i + 1], m = (a.t + b.t) / 2, ym = y(at(pts, m));
+      return follow(e, (dx, dy) => {
+        live = pts.map((p) => ({ ...p }));
+        live[i].c = Math.min(1, Math.max(-1, (vy(ym + dy) - (a.v + b.v) / 2) / (span / 2)));
+        draw(live);
+      }, done("Bend Curve"));
+    }
+    // On the line: a click adds a point; a drag moves the segment up or down.
+    const t = o.toT(x);
+    const base = pts.length >= 2 ? pts : [{ t: o.t0, v: at(pts, o.t0), c: 0 }, { t: o.t1, v: at(pts, o.t1), c: 0 }];
+    let s = base.findIndex((p, j) => j < base.length - 1 && t >= p.t && t <= base[j + 1].t);
+    follow(e, (dx, dy) => {
+      live = base.map((p) => ({ ...p }));
+      const dv = vy(yy + dy) - vy(yy), idx = s < 0 ? [t < base[0].t ? 0 : base.length - 1] : [s, s + 1];
+      idx.forEach((j) => { live[j].v = Math.min(k.hi, Math.max(k.lo, base[j].v + dv)); });
+      draw(live);
+    }, (ok, moved) => {
+      if (!ok) return draw(o.pts);
+      if (moved) return o.commit(live, "Move Segment");
+      o.commit([...pts, { t, v: at(pts, t), c: 0 }].sort((a, b) => a.t - b.t), "Add Point");
+    });
+  };
+  return { hit, down, draw };
+}
+// Clip gain: a thin line on each audio clip; only within 4 px of it does the pointer edit it.
+function addGainCurve(el, t, c) {
+  el._curve = makeCurve({ host: el, kind: "gain", pts: c.gain || [], def: 0, top: 16, h: Math.max(8, el.clientHeight - 18), width: el.clientWidth,
+    toX: (tt) => tt / S.view.samplesPerPx, toT: (x) => Math.round(Math.min(c.length, Math.max(0, x * S.view.samplesPerPx))), t0: 0, t1: c.length,
+    commit: (pts, label) => d("clip.gain_set", { clip: c.id, points: pts, label }, "clip gain") });
+}
+// Automation lanes under a track ("A" on its header): Volume and Pan.
+function autoRows(t, grid) {
+  return ["volume", "pan"].map((param) => {
+    const k = CURVES[param], def = param === "volume" ? t.mixer.volume : Math.round((t.mixer.pan[0] || 0) * 100);
+    const lane = h("div", { cls: "lane auto-lane" }, ...grid.map((g) => g.cloneNode()));
+    lane._make = () => {
+      const pts = (t.auto && t.auto[param]) || [];
+      const cv = makeCurve({ host: lane, kind: param, pts, def, top: 4, h: lane.clientHeight - 8, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
+        t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param, points: p, label }, "automation lane") });
+      lane.onmousedown = (e) => { if (e.button !== 0) return; const r = lane.getBoundingClientRect(), x = e.clientX - r.left, yy = e.clientY - r.top; cv.down(e, x, yy, cv.hit(x, yy)); };
+      lane.onmousemove = (e) => { const r = lane.getBoundingClientRect(), hh = cv.hit(e.clientX - r.left, e.clientY - r.top); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
+    };
+    return h("div", { cls: "auto-row" }, h("div", { cls: "auto-head" }, h("span", {}, k.name), h("span", { cls: "auto-val" }, `${def}${k.unit}`)), lane);
+  });
+}
+const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane").forEach((l) => l._make && l._make());
+
 // ---- MIDI Editor without tools ----
 // Click on empty space adds a note when no note is selected (with a selection, the click
 // deselects); keep dragging right to draw its length. Drag a note to move it, its edges to
