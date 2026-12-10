@@ -1100,13 +1100,18 @@ function drawRoll() {
   const lenT = Math.round(c.length / Core.samplesPerBeat() * 960);
   for (let p = yp(rollH); p <= MX.top; p++) {
     const y = py(p), black = [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
-    g.fillStyle = black ? "#222" : "#2a2a2a"; g.fillRect(KB, y, W - KB, MX.zy);
-    g.fillStyle = black ? "#111" : "#eee"; g.fillRect(0, y + 0.5, KB - 2, MX.zy - 1);
+    const odd = Math.floor(p / 12) % 2;
+    g.fillStyle = odd ? (black ? "#2a2a2a" : "#333") : black ? "#212121" : "#292929"; g.fillRect(KB, y, W - KB, MX.zy);
+    g.fillStyle = black ? "#111" : odd ? "#eee" : "#d6d6d6"; g.fillRect(0, y + 0.5, KB - 2, MX.zy - 1);
     const name = pitchName(p, MX.names.keys) || (p % 12 === 0 ? `C${p / 12 - 2}` : "");
     if (name && MX.zy >= 9) { g.fillStyle = black ? "#ddd" : "#111"; g.font = "9px sans-serif"; g.textAlign = "right"; g.fillText(name, KB - 4, y + MX.zy / 2 + 3, KB - 5); g.textAlign = "left"; }
   }
   const step = gridT() * Math.max(1, 2 ** Math.ceil(Math.log2(6 / (gridT() * MX.zx))));
   for (let q = Math.floor(MX.scroll / step) * step; tx(q) < W; q += step) { if (tx(q) < KB) continue; g.fillStyle = q % 3840 ? "#333" : "#555"; g.fillRect(tx(q), 0, 1, rollH); }
+  for (let p = Math.floor(MX.top / 12) * 12; py(p) + MX.zy < rollH; p -= 12) { // each octave starts above its line
+    g.fillStyle = "#707070"; g.fillRect(KB, Math.round(py(p) + MX.zy) - 1, W - KB, 1);
+    g.fillStyle = "#333"; g.fillRect(0, Math.round(py(p) + MX.zy) - 1, KB - 2, 1);
+  }
   g.fillStyle = "#0008"; g.fillRect(Math.max(KB, tx(lenT)), 0, W, rollH); // after the clip end
   const notes = MX.live || c.notes, col = rgb(t.color.map((v) => Math.min(255, v + 30)));
   if (MX.velLane) {
@@ -1201,9 +1206,10 @@ const rollPitchMap = {
     const [t, c] = midiClip(), used = new Set((MX.live || c.notes).map((n) => n[0])), rh = ht / 128;
     for (let p = 0; p < 128; p++) {
       const y = (127 - p) * rh;
+      if (Math.floor(p / 12) % 2) { g.fillStyle = "#333"; g.fillRect(0, y, w, rh + 0.5); }
       g.fillStyle = [1, 3, 6, 8, 10].includes(p % 12) ? "#444" : "#bbb"; g.fillRect(0, y, 7, rh);
       if (used.has(p)) { g.fillStyle = rgb(t.color.map((v) => Math.min(255, v + 30))); g.fillRect(9, y, w - 10, Math.max(1.5, rh)); }
-      if (p % 12 === 0) { g.fillStyle = "#777"; g.fillRect(0, y + rh - 0.5, w, 0.5); }
+      if (p % 12 === 0) { g.fillStyle = "#999"; g.fillRect(0, y + rh - 0.5, w, 1); }
     }
   },
 };

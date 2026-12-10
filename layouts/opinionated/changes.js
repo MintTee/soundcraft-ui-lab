@@ -34,6 +34,8 @@ window.SC_CHANGES = [
     detail: "No velocity lane by default: the notes get its space. Brighter notes are louder. A note 16 px or taller fills up to its velocity: drag that edge. Ctrl-drag (Cmd) any note up or down works at any height. Both move all selected notes by the same amount (1 per pixel), with the number shown. V or the 'Velocity lane' button opens the lane for painting and Shift ramps." },
   { area: "MIDI", title: "Note names: letters, solfège or both",
     detail: "The notes and the keyboard each have two toggles, 'C D E' and 'Do Ré Mi', that combine (C3 Do). N cycles the note names, Shift+N the keyboard's. A short note drops the octave, then the name." },
+  { area: "MIDI", title: "Octave anchors",
+    detail: "A line at each B/C boundary and faint alternating bands per octave, on the grid, the keyboard and the pitch minimap." },
   { area: "MIDI", title: "New MIDI clips without drawing",
     detail: "With a time selection on instrument tracks: Enter, right-click > New MIDI Clip from Selection, or Ctrl+K 'New MIDI Clip' makes a clip of exactly that range (one bar at the insertion point without a range). Double-click empty space on an instrument track: a one-bar clip there. The empty MIDI Editor offers one at the playhead. Clips grow to the next bar when a note ends after them. The new clip is selected and opens in the MIDI Editor." },
   { area: "Curves", title: "Gain and automation curves without a tool",
