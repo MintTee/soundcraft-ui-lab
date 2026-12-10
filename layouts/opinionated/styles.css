@@ -708,6 +708,7 @@ button.hb.rec { padding: 0; }
 .ga-description { color: #d3c7a6; font-size: 10px; white-space: nowrap; }
 .gworld > .gnode.auto-attached { box-sizing: border-box; border-style: solid; border-top-left-radius: 5px; border-top-right-radius: 5px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }
 .gworld > .gnode.auto-attached.sel { box-shadow: 0 0 0 1px #8cc4ff; z-index: 1; }
+.gnode.auto-attached:not(.dragging) > .gout { visibility: hidden; }
 .ga-preview { display: block; width: 100%; height: 14px; align-self: stretch; background: #17191c; border-radius: 2px; pointer-events: none; }
 .ga-preview polyline { fill: none; stroke: #7fd0ff; stroke-width: 1.25; vector-effect: non-scaling-stroke; }
 .ga-preview .ga-preview-reference { opacity: .35; }
