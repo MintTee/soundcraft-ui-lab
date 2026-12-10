@@ -364,6 +364,46 @@ const Core = (() => {
     "options.countoff": ({ value } = {}) => { state.transport.countoff = value ?? !state.transport.countoff; return { value: state.transport.countoff }; },
 
     "mix.mute": (p) => flag(p, "mute", "Mute"),
+    "mix.phase_invert": (p) => flag(p, "invert", "Phase Invert"),
+    "demo.fader_move": (p) => {
+      const [t] = trackRefs({ tracks: [p.track] });
+      if (!t) return { ok: false, note: "no track" };
+      snapshot("Move Fader");
+      t.mixer.faderBefore = p.before;
+      return { track: t.id, before: p.before };
+    },
+    // VCA (demo only): one gain that offsets several faders; a fader may follow several.
+    "demo.vca_add": (p) => {
+      const ts = trackRefs(p);
+      snapshot("New VCA");
+      const list = (state.session.vcas ||= []), id = Math.max(0, ...list.map((v) => v.id)) + 1;
+      list.push({ id, db: 0, targets: ts.map((t) => t.id) });
+      return { vca: id, tracks: ts.map((t) => t.name) };
+    },
+    "demo.vca_link": (p) => {
+      const v = (state.session.vcas || []).find((x) => x.id === p.vca), [t] = trackRefs({ tracks: [p.track] });
+      if (!v || !t) return { ok: false, note: "no VCA or track" };
+      snapshot("VCA Link");
+      const on = !v.targets.includes(t.id);
+      v.targets = on ? [...v.targets, t.id] : v.targets.filter((x) => x !== t.id);
+      t.mixer.volume = clamp(t.mixer.volume + (on ? v.db : -v.db), -144, 12);
+      return { vca: v.id, track: t.name, on };
+    },
+    "demo.vca_level": (p) => {
+      const v = (state.session.vcas || []).find((x) => x.id === p.vca);
+      if (!v) return { ok: false, note: "no VCA" };
+      snapshot("VCA Fader");
+      const db = clamp(p.db, -144, 12), by = db - v.db;
+      v.db = db;
+      trackRefs({ tracks: v.targets }).forEach((t) => { t.mixer.volume = clamp(t.mixer.volume + by, -144, 12); });
+      return { vca: v.id, db };
+    },
+    "demo.vca_remove": (p) => {
+      if (!state.session.vcas?.some((x) => x.id === p.vca)) return { ok: false, note: "no VCA" };
+      snapshot("Remove VCA");
+      state.session.vcas = state.session.vcas.filter((x) => x.id !== p.vca);
+      return {};
+    },
     // Skip a track's plug-ins; each one keeps its own bypass.
     "track.bypass_inserts": (p) => flag({ ...p, value: p.bypass }, "bypass", "Bypass Inserts"),
     // exclusive (demo extension): solo these alone; again on the only soloed ones: clear.
@@ -634,9 +674,14 @@ const Core = (() => {
       chain.push({ id, type: p.type, plugin: p.plugin, name: n ? `${base} ${n + 1}` : base });
       return id;
     }),
-    "chain.remove": (p) => withChain(p, "Remove Block", (t, chain, i) => { chain.splice(i, 1); if (t.auto) delete t.auto["b" + p.block]; retarget(t.id, p.block); }),
-    "chain.move": (p) => withChain(p, "Move Block", (t, chain, i) => { const [b] = chain.splice(i, 1); chain.splice(p.to, 0, b); }),
-    "chain.set": (p) => withChain(p, "Change Block", (t, chain, i) => { for (const k of ["name", "bypass", "value"]) if (p[k] !== undefined) chain[i][k] = p[k]; }),
+    "chain.remove": (p) => withChain(p, "Remove Block", (t, chain, i) => { chain.splice(i, 1); if (t.mixer.faderBefore === p.block) t.mixer.faderBefore = chain[i]?.id ?? null; if (t.auto) delete t.auto["b" + p.block]; retarget(t.id, p.block); }),
+    "chain.move": (p) => withChain(p, "Move Block", (t, chain, i) => {
+      const [b] = chain.splice(i, 1);
+      if (t.mixer.faderBefore === b.id) t.mixer.faderBefore = chain[i]?.id ?? null;
+      chain.splice(p.to, 0, b);
+      if (p.faderBefore !== undefined) t.mixer.faderBefore = p.faderBefore === "moved" ? b.id : p.faderBefore;
+    }),
+    "chain.set": (p) => withChain(p, "Change Block", (t, chain, i) => { for (const k of ["name", "bypass", "value", "invert"]) if (p[k] !== undefined) chain[i][k] = p[k]; }),
     "chain.duplicate": (p) => withChain(p, "Duplicate Block", (t, chain, i) => {
       const id = Math.max(...chain.map((b) => b.id)) + 1;
       chain.splice(i + 1, 0, { ...chain[i], id, name: chain[i].name + " copy" });
@@ -663,14 +708,15 @@ const Core = (() => {
       const slot = p.slot ?? (had >= 0 ? had : sends.findIndex((x) => !x));
       if (slot < 0) return { ok: false, note: "all send slots are in use" };
       snapshot("Send");
-      sends[slot] = { bus: bus.mixer.input, db: clamp(p.level_db ?? sends[slot]?.db ?? -12, -144, 12) };
+      sends[slot] = { bus: bus.mixer.input, db: clamp(p.level_db ?? sends[slot]?.db ?? -12, -144, 12), pre_fader: !!p.pre_fader };
       return { track: t.id, slot, bus: bus.mixer.input };
     },
     "mix.send_level": (p) => {
       const [t] = trackRefs({ tracks: [p.track] }), send = t?.mixer.sends[p.slot];
       if (!send) return { ok: false, note: "empty send slot" };
       snapshot("Send Level");
-      send.db = clamp(p.db, -144, 12);
+      if (p.db !== undefined) send.db = clamp(p.db, -144, 12);
+      for (const k of ["mute", "pre_fader", "invert"]) if (p[k] !== undefined) send[k] = p[k]; // invert: demo only
       return { track: t.id, slot: p.slot, db: send.db };
     },
     "mix.send_remove": (p) => {
@@ -752,8 +798,10 @@ const Core = (() => {
       if (from.frozen || to.frozen) return { ok: false, note: "frozen" };
       snapshot("Move Block");
       const [b] = from.chain.splice(i, 1), id = Math.max(0, ...chainOf(to).map((x) => x.id)) + 1;
+      if (from.mixer.faderBefore === b.id) from.mixer.faderBefore = from.chain[i]?.id ?? null;
       to.chain.splice(p.index ?? to.chain.length, 0, { ...b, id });
       retarget(from.id, b.id, to.id, id);
+      if (p.faderBefore !== undefined) to.mixer.faderBefore = p.faderBefore === "moved" ? id : p.faderBefore;
       if (from.auto?.["b" + b.id]) { to.auto = { ...(to.auto || {}), ["b" + id]: from.auto["b" + b.id] }; delete from.auto["b" + b.id]; }
       [from, to].forEach(syncInserts);
       return { from: from.id, track: to.id, block: id };
@@ -830,6 +878,11 @@ const Core = (() => {
   function chainOf(t) {
     t.chain ||= (t.mixer.inserts || []).filter(Boolean).map((p, i) => ({ id: i + 1, type: "plugin", plugin: p, name: p }));
     return t.chain;
+  }
+  // The fader sits in the chain, before the block faderBefore (default: at the end).
+  function faderAt(t) {
+    const i = chainOf(t).findIndex((b) => b.id === t.mixer.faderBefore);
+    return i < 0 ? t.chain.length : i;
   }
   function withChain(p, label, edit) {
     const [t] = trackRefs({ tracks: [p.track] });
@@ -933,6 +986,6 @@ const Core = (() => {
     onLog: (f) => logListeners.add(f),
     registerUi: (handlers) => Object.assign(UIH, handlers),
     has: (id) => !!(H[id] || UIH[id]),
-    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources, roomFor, chainOf,
+    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources, roomFor, chainOf, faderAt,
   };
 })();

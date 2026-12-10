@@ -3,7 +3,7 @@
 // several inputs. Frames are the Edit window's groups (folders): linked controls, no sound. Loaded after ui.js, whose renderMix, renderBottom,
 // renderTabs and drawMeters it replaces.
 
-const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true, sum: false, allSends: false, open: new Set() };
+const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true, sum: false, allSends: true, panel: null, open: new Set() };
 // Demo parameters per block, with the value they rest at.
 const PARAMS = { Comp: { Threshold: -18, Ratio: 4, Makeup: 0 }, EQ7: { "Low gain": 0, "3 kHz gain": 0, "High gain": 0 }, Gate: { Threshold: -40 },
   Chorus: { Depth: 40, Mix: 50 }, Reverb: { Decay: 2.4, Mix: 30 }, Plate: { Decay: 1.8, Mix: 100 }, Delay: { Feedback: 30, Mix: 100 }, Saturator: { Drive: 6 },
@@ -61,16 +61,17 @@ renderMix = function () {
   wires.setAttribute("class", "gwires"); wires.id = "gwires";
   const hits = document.createElementNS("http://www.w3.org/2000/svg", "svg"); // under the nodes: wide, unseen cables to click
   hits.setAttribute("class", "gwires ghits"); hits.id = "ghits";
-  world.append(hits, ...mixTracks().map(node), ...followers().map(followerNode), wires);
+  world.append(hits, ...mixTracks().map(node), ...followers().map(followerNode), ...vcas().map(vcaNode), wires);
   const tbtnG = (label, title, run, on) => h("button", { cls: "tbtn" + (on ? " on" : ""), title, onmousedown: (e) => e.stopPropagation(), onclick: run }, label);
   const W = word()[0].toUpperCase() + word().slice(1);
   el.replaceChildren(world, h("div", { cls: "gbar" },
     tbtnG(`${W} from selection`, `Put the selected tracks in a new ${word()} (G)`, () => groupSelection("mix graph button")),
     tbtnG("Group selection", "Link the selected tracks (Ctrl+G): no sound changes", () => linkSelection("mix graph button")),
+    tbtnG("VCA from selection", "One gain that offsets the selected faders", () => { d("demo.vca_add", { tracks: [...S.edit.selectedTracks] }, "mix graph button"); if (G.panel) pin("v:" + vcas().at(-1).id, true); }),
     tbtnG("Tidy", "Place every node automatically again (T)", () => d("demo.graph_tidy", {}, "mix graph button")),
-    tbtnG("All sends", "Show every send cable, not only those of the hovered or selected node", () => d("demo.graph_sends", {}, "mix graph button"), G.allSends),
+    tbtnG("All sends", "Show every send cable. Off: only those of the hovered or selected node", () => d("demo.graph_sends", {}, "mix graph button"), G.allSends),
     tbtnG(`Naming: ${W}`, "Call summing nodes Bus or Sum", () => d("demo.graph_naming", {}, "mix graph button")),
-    h("span", { cls: "ghint" }, "Solid cables: sound. Dotted: control. Drag ● onto a compressor (sidechain) or any plug-in (follower) · click a plug-in: parameters")));
+    h("span", { cls: "ghint" }, "Solid cables: sound. Dotted: control. ◢ is a gain: wheel it, drag it onto the panel · Drag ● onto a plug-in for a sidechain or follower")));
   layout(world);
   placeWorld();
   drawWires();
@@ -88,6 +89,10 @@ function fitGraph() {
   placeWorld();
 }
 
+const withFader = (t, chips) => {
+  chips.splice(Core.faderAt(t), 0, gainChip("t:" + t.id, { cls: "fader", down: (e) => chipDown(e, t, null) }));
+  return chips;
+};
 function node(t) {
   const sum = t.kind === "Aux" && membersOf(t).length > 0, bus = t.kind === "Aux" || t.kind === "Master";
   const off = (b) => b.bypass || (t.mixer.bypass && b.type === "plugin");
@@ -110,7 +115,8 @@ function node(t) {
     h("div", { cls: "grow" }, h("div", { cls: "ghead", style: { borderColor: hex(t) } }, sum ? h("b", { cls: "gsigma", title: `Adds its inputs (${word()})` }, "Σ") : null, h("span", { cls: "gname" }, t.name),
       sum ? h("span", { cls: "gtag" }, word()) : null, h("div", { cls: "btns mini", onmousedown: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() }, ...smb(t, "mix graph")),
       h("span", { cls: "gmeter", "data-g": t.id }, h("i"))),
-    h("div", { cls: "gchain" }, ...Core.chainOf(t).map(chip),
+    h("div", { cls: "gchain" }, ...withFader(t, Core.chainOf(t).map((b) => (b.type === "gain"
+        ? gainChip(`g:${t.id}:${b.id}`, { cls: b.type + (b.bypass ? " off" : ""), label: b.name + " ", down: (e) => chipDown(e, t, b), attrs: { "data-block": b.id } }) : chip(b)))),
       h("span", { cls: "gadd", title: "Add a block", onmousedown: (e) => e.stopPropagation(), onclick: (e) => addMenu(e, t) }, "+"))),
     pills.length ? h("div", { cls: "gparams" }, ...pills) : null,
     t.kind === "Master" ? null : port("gout" + (parentOf(t) || toMain(t) ? "" : " open"), `Output: drag to a ${word()} or to the Master. Drop on empty space: Master`, (e) => wireDown(e, t, "out")),
@@ -125,6 +131,105 @@ const smb = (t, src) => [
   h("span", { cls: "hb mute" + (t.mixer.mute ? " on" : ""), title: "Mute", onclick: () => d("mix.mute", { tracks: linked(t) }, src) }, "M"),
   bypassBtn(t.mixer.bypass, (e) => bypass(e, [t.id], t.mixer.bypass, src)),
 ];
+
+// ---------------- gains ----------------
+// Every level is a gain with a key: "t:track" (its fader), "s:track:slot" (a send),
+// "g:track:block" (a gain block), "v:vca". Chips in the graph and strips in the panel share it.
+const vcas = () => S.session.vcas || [];
+function gainOf(key) {
+  const [kind, a, b] = key.split(":");
+  if (kind === "v") {
+    const v = vcas().find((x) => x.id === +a);
+    return v && { kind, key, v, title: "VCA " + v.id, sub: `${v.targets.length} faders`, color: "#e0b050", db: v.db,
+      set: (db) => d("demo.vca_level", { vca: v.id, db }, "gain") };
+  }
+  const t = byId(+a);
+  if (!t) return null;
+  const base = { kind, key, t, title: t.name, color: hex(t) };
+  if (kind === "t") return { ...base, db: t.mixer.volume, invert: t.mixer.invert,
+    // In a linked group the others move by the same amount; Ctrl moves this one alone.
+    set: (db, alone) => { const ids = alone ? [t.id] : linked(t); d("mix.volume", ids.length > 1 ? { tracks: ids, delta_db: +(db - Math.max(-90, t.mixer.volume)).toFixed(1) } : { tracks: ids, db }, "gain"); },
+    flip: () => d("mix.phase_invert", { tracks: [t.id], value: !t.mixer.invert }, "gain") };
+  if (kind === "s") {
+    const x = sendsOf(t).find((y) => y.slot === +b);
+    const level = (p) => d("mix.send_level", { track: t.id, slot: +b, ...p }, "gain");
+    return x && { ...base, send: x.send, bus: x.bus, sub: "→ " + x.bus.name, db: x.send.db, invert: x.send.invert,
+      set: (db) => level({ db }), flip: () => level({ invert: !x.send.invert }), level };
+  }
+  const block = Core.chainOf(t).find((y) => y.id === +b);
+  const change = (p) => d("chain.set", { track: t.id, block: +b, ...p }, "gain");
+  return block && { ...base, block, sub: block.name, db: block.value ?? 0, invert: block.invert, set: (value) => change({ value }), flip: () => change({ invert: !block.invert }), change };
+}
+const bumpGain = (g, by, alone) => g.set(+Math.max(-90, Math.min(12, Math.max(-90, g.db) + by)).toFixed(1), alone);
+const typeGain = (g) => valueBox(`${g.title} ${g.sub || "fader"} (dB)`, dbText(g.db), (v) => (Number.isFinite(parseFloat(v)) ? (g.set(Math.max(-90, Math.min(12, parseFloat(v)))), { ok: true }) : { ok: false }));
+const defaultPanel = () => {
+  const m = master(), keys = [];
+  const take = (t) => { byRow(membersOf(t)).forEach(take); keys.push("t:" + t.id); };
+  byRow(mixTracks().filter((t) => t !== m && !parentOf(t))).forEach(take);
+  return [...keys, ...(m ? ["t:" + m.id] : []), ...vcas().map((v) => "v:" + v.id)];
+};
+const panelKeys = () => (G.panel || defaultPanel()).filter(gainOf);
+function pin(key, on) {
+  const keys = panelKeys();
+  G.panel = on ? [...keys.filter((k) => k !== key), key] : keys.filter((k) => k !== key);
+  render();
+  if (on) $(".gstrips").scrollLeft = 1e6; // the new strip is the last one
+}
+function gainMenu(e, key) {
+  e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
+  const g = gainOf(key), item = (label, run, on = false) => ({ label, on, run }), pinned = panelKeys().includes(key);
+  popup([...[0, -6, -12, -18].map((db) => item(`${db} dB`, () => g.set(db), g.db === db)), item("Type a level…", () => typeGain(g)),
+    g.flip ? item("Flip polarity (ø)", g.flip, !!g.invert) : null,
+    g.send ? item("Pre-fader", () => g.level({ pre_fader: !g.send.pre_fader }), !!g.send.pre_fader) : null,
+    g.send ? item("Mute", () => g.level({ mute: !g.send.mute }), !!g.send.mute) : null,
+    g.block ? item(g.block.bypass ? "Enable" : "Bypass", () => g.change({ bypass: !g.block.bypass })) : null,
+    item(pinned ? "Remove from panel" : "Add to panel", () => pin(key, !pinned)),
+    g.send ? item("Remove send", () => d("mix.send_remove", { track: g.t.id, slot: +key.split(":")[2] }, "gain menu")) : null,
+    g.block ? item("Remove", () => d("chain.remove", { track: g.t.id, block: g.block.id }, "gain menu")) : null,
+    g.v ? item("Remove VCA", () => d("demo.vca_remove", { vca: g.v.id }, "gain menu")) : null].filter(Boolean), e.clientX, e.clientY, 0);
+}
+const gainText = (g) => `◢ ${dbText(g.db)}${g.invert ? " ø" : ""}${g.send?.pre_fader ? " pre" : ""}`;
+// The chip of a gain: wheel for the level, double-click to type, right-click for the rest.
+function gainChip(key, { cls = "", label = "", down, attrs = {} } = {}) {
+  const g = gainOf(key);
+  return h("span", { cls: `gchip ggain ${cls}${g.invert ? " inv" : ""}`, "data-gain": key, ...attrs,
+    title: `${g.title} ${g.sub || "fader"} · wheel: level · double-click: type · drag onto the panel · right-click: more`,
+    onwheel: (e) => { e.preventDefault(); e.stopPropagation(); bumpGain(gainOf(key), e.deltaY < 0 ? 0.5 : -0.5, e.ctrlKey); },
+    oncontextmenu: (e) => gainMenu(e, key),
+    onmousedown: down || ((e) => { if (e.button !== 0) return; e.stopPropagation(); closeMenus(); if (e.detail === 2) return typeGain(gainOf(key)); dragToPanel(e, key); }) }, label + gainText(g));
+}
+const overPanel = (ev) => !!document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#bottom.gdock");
+function dragToPanel(e, key) {
+  let last = e;
+  follow(e, (dx, dy, ev) => { last = ev; if (overPanel(ev)) showPos(ev, "Add to the panel", "Escape cancels"); else hidePos(); $("#bottom").classList.toggle("drop", overPanel(ev)); },
+    (ok, moved) => { hidePos(); $("#bottom").classList.remove("drop"); if (ok && moved && overPanel(last)) pin(key, true); });
+}
+function vcaNode(v) {
+  return h("div", { cls: "gfol gvca", "data-id": "v" + v.id, "data-vca": v.id, title: "VCA: drag its ● onto tracks to add or remove them", onmousedown: (e) => vcaDown(e, v), oncontextmenu: (e) => gainMenu(e, "v:" + v.id) },
+    h("div", { cls: "grow" }, h("div", { cls: "ghead" }, h("span", { cls: "gname" }, "VCA " + v.id), gainChip("v:" + v.id))),
+    h("div", { cls: "gfsub" }, `${v.targets.length} faders`),
+    h("span", { cls: "gout", title: "Drag onto a track to add or remove it", onmousedown: (e) => vcaWire(e, v) }));
+}
+function vcaDown(e, v) {
+  if (e.button !== 0) return;
+  e.stopPropagation(); closeMenus();
+  const el = e.currentTarget, x = el.offsetLeft, y = el.offsetTop;
+  follow(e, (dx, dy) => { el.style.left = x + dx / G.zoom + "px"; el.style.top = y + dy / G.zoom + "px"; drawCables(); },
+    (ok, moved) => { if (!moved) return; if (ok) G.pos["v" + v.id] = { x: el.offsetLeft, y: el.offsetTop }; render(); });
+}
+function vcaWire(e, v) {
+  if (e.button !== 0) return;
+  e.stopPropagation(); e.preventDefault(); closeMenus();
+  const from = anchor(e.currentTarget, "right");
+  let wire = null, to = null;
+  follow(e, (dx, dy, ev) => {
+    const n = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#gworld .gnode");
+    to = n ? byId(+n.dataset.node) : null;
+    wire?.remove(); wire = path(from, toWorld(ev.clientX, ev.clientY), { class: "gctl rubber" });
+    highlight(to);
+    showPos(ev, to ? `${v.targets.includes(to.id) ? "Remove" : "Add"} ${to.name}` : "Drop on a track", "Escape cancels");
+  }, (ok, moved) => { hidePos(); wire?.remove(); highlight(null); if (ok && moved && to) d("demo.vca_link", { vca: v.id, track: to.id }, "mix graph drag"); });
+}
 
 // A follower: a track's level, turned into a control value for the parameters it is wired to.
 function followerNode({ f, links }) {
@@ -157,10 +262,11 @@ function layout(world) {
   // Followers have their own column, after the tracks and level with their source, so that their
   // cables run forwards to the sums.
   const stand = new Map(fols.map(({ f }) => [{ id: "f" + f.id }, byId(f.source)]));
+  for (const v of vcas()) stand.set({ id: "v" + v.id }, byId(v.targets[0]));
   cols.splice(1, 0, [...stand.keys()]);
   const mid = new Map();
   const inputs = (t) => all.filter((x) => (t === m ? toMain(x) : parentOf(x) === t || sendsOf(x).some((y) => y.bus === t)));
-  const wanted = (t) => { if (stand.has(t)) return mid.get(stand.get(t).id) ?? 0; const v = inputs(t).map((x) => mid.get(x.id)).filter((y) => y !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
+  const wanted = (t) => { if (stand.has(t)) return mid.get(stand.get(t)?.id) ?? 0; const v = inputs(t).map((x) => mid.get(x.id)).filter((y) => y !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
   let x = 0;
   cols.forEach((col, i) => {
     let y = 18, wide = 0, last = null;
@@ -227,6 +333,8 @@ function drawCables() {
   if (!svg) return;
   svg.replaceChildren();
   $("#ghits").replaceChildren();
+  $("#gworld").querySelectorAll(".gcgain").forEach((x) => x.remove());
+  const taken = [];
   for (const t of mixTracks()) {
     const to = parentOf(t) || (toMain(t) ? master() : null);
     if (to) {
@@ -236,12 +344,36 @@ function drawCables() {
       hit(a, b, `${t.name} → ${to.name}`, () => d("track.output", { tracks: [t.id], output: "none" }, "cable double-click"));
     }
     for (const { slot, send, bus } of sendsOf(t)) {
-      const p = path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"),
-        { class: "gwire send", "data-src": t.id, "data-dst": bus.id, "data-send": slot, "stroke-width": width(send.db) });
-      const h2 = hit(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"), `${t.name} → ${bus.name} ${dbText(send.db)} dB · right-click: level`,
-        () => d("mix.send_remove", { track: t.id, slot }, "cable double-click"), (e) => sendMenu(e, t, slot, bus));
+      // Pre-fader: the cable leaves before the fader chip. Otherwise after the whole chain.
+      let from = anchor(dropEl(t).querySelector(".gsend"), "right");
+      if (send.pre_fader) {
+        const r = dropEl(t).querySelector(".gchip.fader").getBoundingClientRect();
+        from = toWorld(r.left, r.bottom);
+      }
+      const to2 = anchor(dropEl(bus), "left"), key = `s:${t.id}:${slot}`;
+      const line = path(from, to2, { class: "gwire send" + (send.mute ? " muted" : ""), "data-src": t.id, "data-dst": bus.id, "data-send": slot, "stroke-width": width(send.db) });
+      const h2 = hit(from, to2, `${t.name} → ${bus.name} ${dbText(send.db)} dB · right-click: more`,
+        () => d("mix.send_remove", { track: t.id, slot }, "cable double-click"), (e) => gainMenu(e, key));
       Object.assign(h2.dataset, { send: slot, src: t.id, dst: bus.id });
-      path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"), { class: "gpulse" });
+      path(from, to2, { class: "gpulse" });
+      const chipEl = gainChip(key, { cls: "gcgain" + (send.mute ? " off" : ""), attrs: { "data-src": t.id, "data-dst": bus.id } });
+      // Along the cable, at the first place where it does not cover another gain.
+      const spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2].map((f) => line.getPointAtLength(line.getTotalLength() * f));
+      const at = spots.find((p) => !taken.some((q) => Math.abs(q.x - p.x) < 62 && Math.abs(q.y - p.y) < 17)) || spots[0];
+      taken.push(at);
+      chipEl.style.left = at.x + "px"; chipEl.style.top = at.y + "px";
+      $("#gworld").append(chipEl);
+    }
+  }
+  for (const v of vcas()) {
+    const el = $(`#gworld .gvca[data-vca="${v.id}"]`);
+    if (!el) continue;
+    for (const id of v.targets) {
+      const t = byId(id);
+      if (!t || !mixTracks().includes(t)) continue;
+      const a = anchor(el.querySelector(".gout"), "right"), r = dropEl(t).querySelector(".gchip.fader").getBoundingClientRect(), z = toWorld(r.left + r.width / 2, r.bottom);
+      path(a, z, { class: "gctl vca", "data-a": id });
+      hit(a, z, `VCA ${v.id} → ${t.name}`, () => d("demo.vca_link", { vca: v.id, track: id }, "cable double-click"));
     }
   }
   // Sidechains (audio into a detector) and follower links (control).
@@ -271,6 +403,7 @@ function drawCables() {
 function showSends() {
   const on = (id) => id === G.hover || S.edit.selectedTracks.has(id);
   document.querySelectorAll("#gwires .gwire.send").forEach((p) => p.classList.toggle("hot", G.allSends || on(+p.dataset.src) || on(+p.dataset.dst)));
+  document.querySelectorAll("#gworld .gcgain").forEach((p) => p.classList.toggle("hidden", !(G.allSends || on(+p.dataset.src) || on(+p.dataset.dst))));
   document.querySelectorAll("#ghits [data-send]").forEach((p) => p.classList.toggle("off", !(G.allSends || on(+p.dataset.src) || on(+p.dataset.dst))));
   document.querySelectorAll("#gwires :is(.gkey, .gctl)").forEach((p) => p.classList.toggle("hot", on(+p.dataset.a) || on(+p.dataset.b)));
 }
@@ -425,34 +558,47 @@ function wireDown(e, t, kind, fol) {
     d("track.output", { tracks: [t.id], output: target && there() ? "none" : !target || target.kind === "Master" ? "main" : target.id }, "mix graph drag");
   });
 }
-// Drag a plug-in within its chain or into another one.
+// Drag a block within its chain or into another one; the fader (b = null) only within its own.
+// Gains may also be dropped on the panel.
 function chipDown(e, t, b) {
   if (e.button !== 0) return;
   e.stopPropagation(); closeMenus();
-  if (e.detail === 2) return b.type === "plugin" ? d("demo.plugin_window", { track: t.name, plugin: b.plugin }, "mix graph") : null;
+  const key = !b ? "t:" + t.id : b.type === "gain" ? `g:${t.id}:${b.id}` : null;
+  if (e.detail === 2) return key ? typeGain(gainOf(key)) : b.type === "plugin" ? d("demo.plugin_window", { track: t.name, plugin: b.plugin }, "mix graph") : null;
   const el = e.currentTarget, mark = h("span", { cls: "gmark" });
-  let to = null;
+  let to = null, panel = false;
   follow(e, (dx, dy, ev) => {
     el.classList.add("dragging");
     mark.remove(); to = null;
+    panel = !!key && overPanel(ev);
+    $("#bottom").classList.toggle("drop", panel);
+    if (panel) return showPos(ev, "Add to the panel", "Escape cancels");
     const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#gworld .gnode");
-    if (!over) return hidePos();
-    const chain = over.querySelector(".gchain"), chips = [...chain.querySelectorAll(".gchip")];
+    if (!over || (!b && +over.dataset.node !== t.id)) return hidePos();
+    const chain = over.querySelector(".gchain"), chips = [...chain.querySelectorAll(".gchip")].filter((c) => c !== el);
     const next = chips.find((c) => { const r = c.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
     chain.insertBefore(mark, next || chain.querySelector(".gadd"));
-    to = { track: +over.dataset.node, index: next ? chips.indexOf(next) : chips.length };
-    showPos(ev, `${b.name} → ${byId(to.track).name}`, "Escape cancels");
+    // The new order, the fader as "F" and the dragged chip as "D".
+    const seq = chips.map((c) => (c.classList.contains("fader") ? "F" : +c.dataset.block));
+    seq.splice(next ? chips.indexOf(next) : chips.length, 0, b ? "D" : "F");
+    const blocks = seq.filter((x) => x !== "F"), first = seq.slice(seq.indexOf("F") + 1)[0];
+    to = { track: +over.dataset.node, index: blocks.indexOf("D"), before: first === "D" ? "moved" : first ?? null };
+    showPos(ev, `${b ? b.name : "Fader"} → ${byId(to.track).name}`, "Escape cancels");
   }, (ok, moved) => {
-    hidePos(); mark.remove(); el.classList.remove("dragging");
+    hidePos(); mark.remove(); el.classList.remove("dragging"); $("#bottom").classList.remove("drop");
     if (ok && !moved) {
+      if (b?.type !== "plugin") return;
       const k = t.id + ":" + b.id;
       if (!G.open.delete(k)) G.open.add(k);
       return render();
     }
-    if (!ok || !to) return;
-    if (to.track !== t.id) return d("chain.transfer", { from: t.id, block: b.id, track: to.track, index: to.index }, "mix graph drag");
-    const i = t.chain.findIndex((x) => x.id === b.id), at = to.index > i ? to.index - 1 : to.index;
-    if (at !== i) d("chain.move", { track: t.id, block: b.id, to: at }, "mix graph drag");
+    if (!ok) return;
+    if (panel) return pin(key, true);
+    if (!to) return;
+    const was = Core.faderAt(t), before = to.before;
+    if (!b) return Core.chainOf(t)[was]?.id !== before && (was < t.chain.length || before !== null) ? d("demo.fader_move", { track: t.id, before }, "mix graph drag") : null;
+    if (to.track !== t.id) return d("chain.transfer", { from: t.id, block: b.id, track: to.track, index: to.index, faderBefore: before }, "mix graph drag");
+    d("chain.move", { track: t.id, block: b.id, to: to.index, faderBefore: before }, "mix graph drag");
   });
 }
 // Empty space: drag to move the canvas (middle drag too). Shift or Ctrl+drag: selection box.
@@ -516,11 +662,6 @@ function followerDown(e, f) {
   const el = e.currentTarget, x = el.offsetLeft, y = el.offsetTop;
   follow(e, (dx, dy) => { el.style.left = x + dx / G.zoom + "px"; el.style.top = y + dy / G.zoom + "px"; drawCables(); },
     (ok, moved) => { if (!moved) return; if (ok) G.pos["f" + f.id] = { x: el.offsetLeft, y: el.offsetTop }; render(); });
-}
-function sendMenu(e, t, slot, bus) {
-  e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
-  popup([...[0, -6, -12, -18, -24].map((db) => ({ label: `Send to ${bus.name}: ${db} dB`, on: t.mixer.sends[slot].db === db, run: () => d("mix.send_level", { track: t.id, slot, db }, "send menu") })),
-    { label: "Remove send", on: false, run: () => d("mix.send_remove", { track: t.id, slot }, "send menu") }], e.clientX, e.clientY, 0);
 }
 function groupSelection(src) {
   const tracks = [...S.edit.selectedTracks].filter((id) => !["Master", "Folder", undefined].includes(byId(id)?.kind));
@@ -649,48 +790,37 @@ tick = function () {
 
 // ---------------- fader dock ----------------
 // The selected tracks (a bus brings its members), or everything. The Master is always last.
-function dockTracks() {
-  const m = master(), picked = new Set();
-  const take = (t) => { byRow(membersOf(t)).forEach(take); picked.add(t); };
-  byRow(mixTracks().filter((t) => selected(t) && t !== m)).forEach(take);
-  if (!picked.size) byRow(mixTracks().filter((t) => t !== m && !parentOf(t))).forEach(take);
-  return [...picked, m].filter(Boolean);
-}
 const POS = (db) => ((db + 90) / 102) ** 2.3; // fader taper: 0 dB at 75 % of the travel
 const DB = (pos) => Math.max(-90, Math.min(12, pos ** (1 / 2.3) * 102 - 90));
-const MASTER_ONLY = (t) => t.kind === "Master";
-function dockStrip(t) {
-  const m = t.mixer, db = Math.max(-90, m.volume);
-  const knob = h("span", { cls: "gknob", style: { bottom: POS(db) * 100 + "%" } }), readout = h("span", { cls: "gdb" }, dbText(db));
-  // In a linked group the others move by the same amount; Ctrl moves this one alone.
-  const set = (v, alone) => {
-    const ids = alone ? [t.id] : linked(t);
-    if (ids.length > 1) d("mix.volume", { tracks: ids, delta_db: +(v - db).toFixed(1) }, "fader dock");
-    else d("mix.volume", { tracks: ids, db: +v.toFixed(1) }, "fader dock");
-  };
+function dockStrip(key) {
+  const g = gainOf(key), main = g.kind === "t" ? g.t : null, db = Math.max(-90, g.db);
+  const knob = h("span", { cls: "gknob", style: { bottom: POS(db) * 100 + "%" } }), readout = h("span", { cls: "gdb", title: "Click to type a level", onclick: () => typeGain(g) }, dbText(db));
   const fader = h("div", { cls: "gfader", title: "Drag (Shift: fine, Ctrl: leave the group still) · double-click: 0 dB · wheel: 0.5 dB", onmousedown: (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    if (e.detail === 2) return set(0, e.ctrlKey);
+    if (e.detail === 2) return g.set(0, e.ctrlKey);
     const travel = e.currentTarget.clientHeight, from = POS(db);
     let to = db;
     follow(e, (dx, dy) => {
       to = DB(Math.max(0, Math.min(1, from - dy / travel * (SHIFT ? 0.25 : 1))));
       knob.style.bottom = POS(to) * 100 + "%"; readout.textContent = dbText(to);
-      document.querySelectorAll(`#gwires .gwire:not(.send)[data-src="${t.id}"]`).forEach((p) => p.setAttribute("stroke-width", width(to)));
-    }, (ok, moved) => { if (!moved) return; if (ok) set(to, FREE); else render(); });
-  }, onwheel: (e) => { e.preventDefault(); set(Math.max(-90, db + (e.deltaY < 0 ? 0.5 : -0.5)), e.ctrlKey); } },
+      if (main) document.querySelectorAll(`#gwires .gwire:not(.send)[data-src="${main.id}"]`).forEach((p) => p.setAttribute("stroke-width", width(to)));
+    }, (ok, moved) => { if (!moved) return; if (ok) g.set(+to.toFixed(1), FREE); else render(); });
+  }, onwheel: (e) => { e.preventDefault(); bumpGain(g, e.deltaY < 0 ? 0.5 : -0.5, e.ctrlKey); } },
     h("span", { cls: "gzero", style: { bottom: POS(0) * 100 + "%" } }), knob);
-  const btn = (cls, text, on, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, onclick: click }, text);
-  const range = (min, max, value, title, commit) => h("input", { type: "range", min, max, step: max > 1 ? 1 : 0.05, value, title, onchange: (e) => commit(+e.target.value) });
-  return h("div", { cls: "gstrip" + (selected(t) ? " sel" : "") + (MASTER_ONLY(t) ? " master-strip" : "") },
-    h("div", { cls: "gsname", style: { borderColor: hex(t) }, title: t.name, onclick: (e) => select([t.id], e.shiftKey || e.ctrlKey) }, t.name),
-    h("div", { cls: "btns mini" }, ...smb(t, "fader dock")),
-    h("div", { cls: "gtop" }, ...m.pan.map((value, index) => range(-1, 1, value, m.pan.length > 1 ? `Pan ${index ? "right" : "left"} channel` : "Pan", (pan) => d("mix.pan", { tracks: [t.id], pan, index }, "fader dock"))),
-    ...sendsOf(t).map(({ slot, send, bus }) => h("label", { cls: "gsendrow" }, h("span", {}, `→${bus.name} ${Math.round(send.db)}`),
-      range(-60, 12, send.db, `Send to ${bus.name} (dB)`, (v) => d("mix.send_level", { track: t.id, slot, db: v }, "fader dock"))))),
-    h("div", { cls: "gfrow" }, fader, h("span", { cls: "gvmeter", "data-g": t.id }, h("i"))),
-    readout);
+  const hb = (cls, text, on, title, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title, onclick: click }, text);
+  const buttons = main ? smb(main, "fader dock")
+    : g.send ? [hb("mute", "M", g.send.mute, "Mute this send", () => g.level({ mute: !g.send.mute })), hb("byp", "pre", g.send.pre_fader, "Pre-fader", () => g.level({ pre_fader: !g.send.pre_fader }))]
+    : g.block ? [hb("byp", "B", g.block.bypass, "Bypass", () => g.change({ bypass: !g.block.bypass }))] : [];
+  const pans = main ? main.mixer.pan.map((value, index) => h("input", { type: "range", min: -1, max: 1, step: 0.05, value, title: main.mixer.pan.length > 1 ? `Pan ${index ? "right" : "left"} channel` : "Pan",
+    onchange: (e) => d("mix.pan", { tracks: [main.id], pan: +e.target.value, index }, "fader dock") })) : [];
+  return h("div", { cls: "gstrip" + (main && selected(main) ? " sel" : "") + (main?.kind === "Master" ? " master-strip" : "") + (main ? "" : " other"), "data-strip": key, oncontextmenu: (e) => gainMenu(e, key) },
+    h("span", { cls: "gx", title: "Remove from the panel", onclick: () => pin(key, false) }, "×"),
+    h("div", { cls: "gsname", style: { borderColor: g.color }, title: g.title, onclick: (e) => g.t && select([g.t.id], e.shiftKey || e.ctrlKey) }, g.title),
+    h("div", { cls: "btns mini" }, ...buttons),
+    h("div", { cls: "gtop" }, ...pans, g.sub ? h("span", { cls: "gtag" }, g.sub) : null),
+    h("div", { cls: "gfrow" }, fader, main ? h("span", { cls: "gvmeter", "data-g": main.id }, h("i")) : null),
+    h("div", { cls: "gread" }, readout, g.flip ? h("span", { cls: "ginv" + (g.invert ? " on" : ""), title: "Flip polarity", onclick: g.flip }, "ø") : null));
 }
 // A group's own strip: its fader offsets every member (like a VCA).
 function groupStrip(f) {
@@ -718,10 +848,10 @@ function groupStrip(f) {
 }
 // A group's strip follows its last member shown.
 function dockStrips() {
-  const tracks = dockTracks();
-  return tracks.flatMap((t, i) => {
-    const f = groupOf(t);
-    return f && f.link.mix && !tracks.slice(i + 1).some((x) => x.folder === f.id) ? [dockStrip(t), groupStrip(f)] : [dockStrip(t)];
+  const keys = panelKeys(), shown = keys.map((k) => (k[0] === "t" ? byId(+k.slice(2)) : null));
+  return keys.flatMap((key, i) => {
+    const f = shown[i] && groupOf(shown[i]);
+    return f && f.link.mix && !shown.slice(i + 1).some((x) => x?.folder === f.id) ? [dockStrip(key), groupStrip(f)] : [dockStrip(key)];
   });
 }
 // The dock's top edge: its height against the graph. Dragged faders grow with it.
@@ -742,9 +872,12 @@ renderBottom = function () {
   if (V.window !== "mix") { el.classList.remove("gdock"); return baseBottom(); }
   el.className = "bottom gdock";
   el.style.height = G.dockH ? clampDock(G.dockH) + "px" : "";
-  const all = !mixTracks().some((t) => selected(t) && t.kind !== "Master");
-  el.replaceChildren(h("div", { cls: "gsplit", title: "Drag to resize the faders, double-click to reset", onmousedown: dockSplit }), h("div", { cls: "gdock-head" }, h("b", {}, "Faders"), h("span", {}, all ? "all tracks · select nodes to narrow" : "selection")),
+  const left = $(".gstrips")?.scrollLeft || 0;
+  el.replaceChildren(h("div", { cls: "gsplit", title: "Drag to resize the faders, double-click to reset", onmousedown: dockSplit }),
+    h("div", { cls: "gdock-head" }, h("b", {}, "Faders"), h("span", {}, G.panel ? "your selection · drag any ◢ here" : "all track faders · drag any ◢ here"),
+      G.panel ? h("button", { cls: "tbtn", title: "Back to every track fader", onclick: () => { G.panel = null; render(); } }, "All track faders") : null),
     h("div", { cls: "gstrips" }, ...dockStrips()));
+  $(".gstrips").scrollLeft = left;
 };
 const baseTabs = renderTabs;
 renderTabs = function () {
@@ -759,6 +892,7 @@ renderTabs = function () {
 };
 
 // ---------------- meters: nodes, dock and cables follow the signal ----------------
+const sendGain = (t, send) => (send.mute ? 0 : 10 ** (send.db / 40) / (send.pre_fader ? Math.max(0.05, Math.min(1.3, 10 ** (t.mixer.volume / 40))) : 1));
 function signal(t, levels) {
   if (levels.has(t.id)) return levels.get(t.id);
   levels.set(t.id, 0);
@@ -768,7 +902,7 @@ function signal(t, levels) {
     for (const x of mixTracks()) {
       if (x === t) continue;
       if (t.kind === "Master" ? toMain(x) : parentOf(x) === t) sum += signal(x, levels) ** 2;
-      for (const s of sendsOf(x)) if (s.bus === t) sum += (signal(x, levels) * 10 ** (s.send.db / 40)) ** 2;
+      for (const s of sendsOf(x)) if (s.bus === t) sum += (signal(x, levels) * sendGain(x, s.send)) ** 2;
     }
     level = t.mixer.mute ? 0 : Math.sqrt(sum) * 0.72 * Math.min(1.3, 10 ** (t.mixer.volume / 40));
   } else level = trackLevel(t, S.transport.playhead);
@@ -803,7 +937,7 @@ drawMeters = function () {
   document.querySelectorAll("#gwires :is(.gkey, .gctl)").forEach((p) => p.classList.toggle("flow", live && (levels.get(+p.dataset.a) || 0) > 0.02));
   document.querySelectorAll("#gwires .gwire:not(.rubber)").forEach((p) => {
     const t = byId(+p.dataset.src), send = p.dataset.send === undefined ? null : t.mixer.sends[+p.dataset.send];
-    const v = live ? (levels.get(t.id) || 0) * (send ? 10 ** (send.db / 40) : 1) : 0;
+    const v = live ? (levels.get(t.id) || 0) * (send ? sendGain(t, send) : 1) : 0;
     // Grey and still when silent; flowing, brighter green with level, red when clipping.
     p.classList.toggle("flow", v > 0.01);
     p.style.stroke = v <= 0.01 ? "" : v > 1 ? "#ff4d4d" : `hsl(140 ${40 + 50 * v}% ${30 + 40 * v}%)`;

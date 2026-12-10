@@ -1670,11 +1670,13 @@ function stack(t) {
     title: "Click: edit. Drag: reorder. Right-click: rename, bypass, duplicate, remove", onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name));
   // The signal goes down: an arrow between each step, with "+ Add" where a new block lands.
   const flow = () => h("span", { cls: "flow" }, "↓");
+  const fader = h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume. Move it along the chain in the mixer", onclick: () => pickBlock(t, "volume") }, "Fader");
+  const mid = Core.faderAt(t) < chips.length;
+  if (mid) chips.splice(Core.faderAt(t), 0, fader);
   return h("div", { cls: "ae-stack" }, ...chips.flatMap((c) => [c, flow()]),
     h("button", { cls: "tbtn add", disabled: !!t.frozen, title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.right, r.top); } }, "+ Add"),
-    flow(),
-    h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume: always last", onclick: () => pickBlock(t, "volume") }, "Fader"));
+    ...(mid ? [] : [flow(), fader]));
 }
 // Points picked with the selection box. Tied to the very list they index: any edit or undo
 // replaces it, which drops the selection.
