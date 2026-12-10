@@ -258,6 +258,25 @@ const Core = (() => {
       f.open = p.open ?? !f.open;
       return { open: f.open };
     },
+    // {tracks, before: track id or null (the end)}. A folder moves with its tracks. Landing
+    // before a folder's member joins that folder, anywhere else leaves it (no nesting).
+    "track.move": (p = {}) => {
+      const tr = state.session.tracks, ids = new Set(trackRefs(p).map((t) => t.id));
+      const moving = tr.filter((t) => ids.has(t.id) || ids.has(t.folder));
+      if (!moving.length) return { ok: false, note: "no track" };
+      let i = p.before == null ? tr.length : tr.findIndex((t) => t.id === p.before);
+      while (i < tr.length && moving.includes(tr[i])) i++;
+      const rest = tr.filter((t) => !moving.includes(t));
+      let at = i < tr.length ? rest.indexOf(tr[i]) : rest.length, join = rest[at]?.folder;
+      if (join && moving.some((t) => t.kind === "Folder")) { at = rest.findIndex((t) => t.id === join); join = undefined; }
+      const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+      const loose = moving.filter((t) => t.kind !== "Folder" && !moving.some((f) => f.id === t.folder));
+      if (next.every((t, k) => t === tr[k]) && loose.every((t) => t.folder === join)) return { ok: false, note: "already there" };
+      snapshot("Move Track");
+      for (const t of loose) { if (join) t.folder = join; else delete t.folder; }
+      state.session.tracks = next.filter((t) => t.kind !== "Folder" || next.some((x) => x.folder === t.id));
+      return { tracks: moving.map((t) => t.id) };
+    },
     "track.remove_from_folder": (p = {}) => {
       const ts = trackRefs(p).filter((t) => t.folder);
       if (!ts.length) return { ok: false, note: "no track in a folder" };

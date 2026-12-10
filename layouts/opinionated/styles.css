@@ -234,7 +234,11 @@ button { font: inherit; color: inherit; }
 .dd.green { color: var(--lcd); }
 .dyn { display: flex; gap: 3px; } .dyn .dd { flex: 1; }
 .lane { position: relative; overflow: hidden; background: var(--timeline); cursor: text; }
-.lane .meterstrip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: #1c4024; }
+.track-head .strip.grip { width: 12px; justify-content: center; cursor: grab; font-size: 10px; user-select: none; }
+.hmeter { width: 5px; flex: none; margin: 3px 3px 3px 0; background: #14210f; display: flex; flex-direction: column; justify-content: flex-end; }
+.hmeter i { display: block; height: 0; background: #4caf50; }
+.drop-line { position: absolute; left: 0; right: 0; height: 2px; background: #8cc4ff; z-index: 20; pointer-events: none; }
+.drop-line.join { left: 20px; }
 .clip { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; overflow: hidden; cursor: pointer; border: 1px solid transparent; }
 .clip.sel { border-color: #fff; box-shadow: inset 0 0 0 1px #fff8; }
 .clip .cbar { position: absolute; left: 0; right: 0; top: 0; height: 14px; line-height: 14px; padding: 0 4px; font-size: 11px; font-weight: 700; color: #fff; background: #0007; white-space: nowrap; overflow: hidden; z-index: 3; cursor: grab; }
