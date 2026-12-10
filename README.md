@@ -18,7 +18,7 @@ something you like, and compare the results side by side.
 
 ## Layouts
 
-Pick one at the top right of the page, or link to it with `?layout=<id>`.
+Pick one in the dev tools panel on the right, or link to it with `?layout=<id>`.
 
 | Layout | What it is | Contributors |
 |---|---|---|
@@ -61,7 +61,7 @@ line to `layouts/layouts.js`.
 
 | Path | What |
 |---|---|
-| `index.html` | page and layout picker |
+| `index.html` | page shell: the preview and the dev tools panel (layout picker, changes, debug log) |
 | `layouts/layouts.js` | list of layouts and their contributors |
 | `layouts/<id>/` | one interface: `ui.js`, `styles.css`, optional `changes.js` |
 | `core.js` | fake session model and commands, shared by all layouts |

@@ -19,7 +19,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: false, scrollX: 0 };
+const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };
@@ -545,7 +545,7 @@ function renderFloats() {
     return win;
   }), V.dialog ? h("div", { cls: "scrim", onclick: (e) => { if (e.target.classList.contains("scrim")) closeDialog(); } },
     h("div", { cls: "dialog" }, h("h3", {}, V.dialog.title), h("div", { cls: "db" }, `Dialog not mocked yet (from ${V.dialog.id}).`, h("br"), "Draft its design here later."),
-      h("div", { cls: "df" }, h("button", { cls: "tbtn", onclick: closeDialog }, "Cancel"), h("button", { cls: "tbtn on", onclick: closeDialog }, "OK")))) : null);
+      h("div", { cls: "df" }, h("button", { cls: "tbtn", onclick: closeDialog }, "Cancel"), h("button", { cls: "tbtn on", onclick: closeDialog }, "OK")))) : ""); // not null: replaceChildren would print it
 }
 function closeDialog() { V.dialog = null; d("demo.dialog.close", {}, "dialog"); }
 Core.registerUi({ "demo.dialog.close": () => ({}) });

@@ -5,13 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SoundCraft UI Demo</title>
 <style>
-/* Demo-only layout picker, outside the app's own styles. */
-.layout-pick { position: fixed; top: 4px; right: 8px; z-index: 200; display: flex; gap: 6px; align-items: center;
-  font: 11px system-ui, sans-serif; color: #cfd6de; background: #101418ee; border: 1px solid #3d7fd0; border-radius: 4px; padding: 2px 6px; }
-.layout-pick select { font: inherit; background: #1b2026; color: inherit; border: 1px solid #3a424c; border-radius: 3px; }
-.layout-pick .by { color: #e0b050; }
-.layout-pick a { color: #8cc4ff; }
-.layout-pick .local { background: #e0b050; color: #101418; font-weight: 700; border-radius: 3px; padding: 0 5px; }
+/* The shell around a layout: the preview on the left, the dev tools on the right.
+   Selectors carry ids so a layout's own styles.css cannot take them over. */
+body { display: flex; }
+body > .app { flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr); height: calc(100vh - 16px); margin: 8px; border: 1px solid #55606c; overflow: hidden; }
+.app > .toolbar { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+#devtools { flex: none; width: clamp(240px, 18vw, 340px); display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 8px 0; box-sizing: border-box; font: 12px/1.4 system-ui, sans-serif; color: #cfd6de; }
+body.no-devtools #devtools { display: none; }
+#devtools .dt-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#devtools .dt-head b { flex: 1; }
+#devtools button, #dt-show { font: 11px system-ui, sans-serif; color: #cfd6de; background: #2d4766; border: 0; border-radius: 3px; padding: 2px 8px; cursor: pointer; }
+#dt-show { position: fixed; right: 0; top: 40%; z-index: 200; display: none; writing-mode: vertical-rl; padding: 8px 3px; }
+body.no-devtools #dt-show { display: block; }
+#devtools .layout-pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #101418; border: 1px solid #3d7fd0; border-radius: 6px; padding: 8px; }
+#devtools select { flex: 1; font: inherit; background: #1b2026; color: inherit; border: 1px solid #3a424c; border-radius: 3px; }
+#devtools .by { flex: 1; color: #e0b050; }
+#devtools a { color: #8cc4ff; }
+#devtools .local { background: #e0b050; color: #101418; font-weight: 700; font-size: 11px; border-radius: 3px; padding: 0 5px; }
+#devtools .changes { position: static; flex: 1; min-height: 0; width: auto; max-height: none; font-size: 12px; }
+#devtools .debug { position: static; flex: 0 0 34%; width: auto; height: auto; min-height: 0; }
+#devtools .debug.closed { display: none; }
+#devtools .debug .dh { cursor: default; }
 </style>
 </head>
 <body>
@@ -27,6 +41,13 @@
   <div class="status" id="status"></div>
 </div>
 <div id="floats"></div>
+<!-- Dev tools: beside the previewed layout, not part of it. -->
+<aside id="devtools">
+  <div class="dt-head"><b>Dev tools</b><span class="local" id="layout-local" hidden>LOCAL COPY</span><button id="dt-hide" title="Hide the panel (preview at full width)">Hide »</button></div>
+  <div class="layout-pick" id="layout-pick">
+    <label for="layout-sel">Layout</label><select id="layout-sel"></select>
+    <span class="by" id="layout-by"></span><a href="https://github.com/MintTee/soundcraft-ui-lab" target="_blank" rel="noopener">Fork on GitHub</a>
+  </div>
 <div class="debug" id="debug">
   <div class="dh" id="debug-head"><b>Debug · calls</b>
     <span class="i">engine</span><span class="s">ui</span><span class="n">demo-only</span>
@@ -36,9 +57,10 @@
   </div>
   <div class="dl" id="debug-log"></div>
 </div>
+</aside>
+<button id="dt-show">« Dev tools</button>
 <script src="data.js"></script>
 <script src="core.js"></script>
-<div class="layout-pick" id="layout-pick"><label for="layout-sel">Layout</label><select id="layout-sel"></select><span class="by" id="layout-by"></span><span class="local" id="layout-local" hidden>LOCAL COPY</span><a href="https://github.com/MintTee/soundcraft-ui-lab" target="_blank" rel="noopener">Fork on GitHub</a></div>
 <script src="layouts/layouts.js"></script>
 <script>
 // Pick the layout: ?layout=<id>, else the last one used, else the first draft.
@@ -63,6 +85,15 @@
   const ch = document.createElement("script");
   ch.src = `layouts/${id}/changes.js`; ch.async = false; ch.onerror = () => ch.remove();
   document.body.appendChild(ch);
+  // Showing or hiding the panel resizes the preview; layouts redraw on "resize".
+  const panel = (shown) => {
+    document.body.classList.toggle("no-devtools", !shown);
+    try { localStorage.setItem("sc-demo-devtools", shown ? "1" : "0"); } catch (e) {}
+    dispatchEvent(new Event("resize"));
+  };
+  document.getElementById("dt-hide").onclick = () => panel(false);
+  document.getElementById("dt-show").onclick = () => panel(true);
+  try { document.body.classList.toggle("no-devtools", localStorage.getItem("sc-demo-devtools") === "0"); } catch (e) {}
   const js = document.createElement("script");
   js.src = `layouts/${id}/ui.js`; js.async = false;
   document.body.appendChild(js);
