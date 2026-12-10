@@ -426,7 +426,7 @@ const Mixer = (() => {
         if (!n || (p.param !== "invert" && !params(n).includes(p.param))) return fail("no such parameter");
         return step("Change " + p.param, () => {
           if (p.param === "invert") n.invert = !!p.value;
-          else { const v = clamp(p.value, ...range(n, p.param).slice(0, 2)); if (p.param === "activity") n.activity = v; else n.params[p.param] = v; }
+          else { const v = clamp(p.value, ...range(n, p.param).slice(0, 2)); if (p.param === "activity") { if (v === 0) n.was = p.was || n.activity || n.was; n.activity = v; } else n.params[p.param] = v; }
           return { node: n.id, value: p.value };
         });
       },
