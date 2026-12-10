@@ -57,6 +57,7 @@ renderMix = function () {
   layout(world);
   placeWorld();
   drawWires();
+  timeline();
   // After the dock has taken its height: show the whole graph.
   if (G.fit) requestAnimationFrame(() => { if (G.fit && V.window === "mix") { G.fit = false; fitGraph(); } });
 };
@@ -391,6 +392,99 @@ addEventListener("keydown", (e) => {
   if (k === "t") { e.preventDefault(); d("demo.graph_tidy", {}, "key T"); }
 });
 
+// ---------------- timeline, in the toolbar ----------------
+// The same playhead and selection as the Edit window: choose what to hear without leaving the mixer.
+const songLength = () => Math.max(Core.sessionEnd() * 1.05, S.edit.selection.end);
+const pct = (at) => at / songLength() * 100 + "%";
+function timeline() {
+  const { start, end } = S.edit.selection, loop = S.transport.run?.loop, bar = Core.samplesPerBar(), ms = S.session.markers;
+  const span = (cls, a, b) => h("i", { cls, style: { left: pct(a), width: (b - a) / songLength() * 100 + "%" } });
+  const bars = [];
+  for (let i = 0; i * bar < songLength(); i += 4) bars.push(h("span", { cls: "gbarnum", style: { left: pct(i * bar) } }, String(i + 1)));
+  const cv = h("canvas");
+  const lane = h("div", { cls: "gtl-lane", title: "Click: put the playhead · drag: select (Ctrl: no snap) · Alt-drag: scrub · double-click: select the section · Space: play · Shift+Space: loop",
+    onmousedown: (e) => timeDown(e, lane) }, cv, ...ms.map((m) => h("i", { cls: "gtl-mark", style: { left: pct(m.start) } })),
+    end > start ? span("gtl-sel", start, end) : null, loop ? span("gtl-loop", loop.start, loop.end) : null,
+    h("i", { cls: "gtl-head", id: "gtl-head", style: { left: pct(S.transport.playhead) } }));
+  const names = h("div", { cls: "gtl-names" }, ...ms.map((m, i) => h("span", { style: { left: pct(m.start), width: ((ms[i + 1]?.start ?? songLength()) - m.start) / songLength() * 100 + "%" },
+    title: m.name + ". Click: go there. Double-click: select the section. Shift-click: extend", onmousedown: (e) => {
+      if (e.button !== 0) return;
+      if (e.detail === 2 || e.shiftKey) return timeSection(m, e.shiftKey);
+      locate(m.start, "section");
+    } }, m.name)));
+  const edit = h("button", { cls: "tbtn", title: "Open the Edit window at this selection", onclick: showInEdit }, "Edit ⤢");
+  $("#toolbar").append(h("div", { cls: "gtl" }, h("div", { cls: "gtl-bars" }, ...bars), lane, names), edit);
+  // The clips of every track, one thin row each.
+  const rows = mixTracks().filter((t) => t.clips.length), g = cv.getContext("2d");
+  cv.width = lane.clientWidth; cv.height = lane.clientHeight;
+  const rh = cv.height / (rows.length || 1);
+  rows.forEach((t, i) => {
+    g.fillStyle = hex(t);
+    for (const c of t.clips) g.fillRect(c.start / songLength() * cv.width, i * rh, Math.max(1, c.length / songLength() * cv.width - 1), Math.max(1, rh - 0.5));
+  });
+}
+const selectTime = (a, b, src) => d("edit.select", { tracks: [...S.edit.selectedTracks], clips: [], start: a, end: b }, src);
+// While playing, a click jumps there; stopped, it puts the cursor there.
+const locate = (at, src) => (S.transport.playing ? d("transport.locate", { at }, src) : selectTime(at, at, src));
+function timeSection(m, extend) {
+  const next = S.session.markers.find((x) => x.start > m.start), { start, end } = S.edit.selection;
+  const a = m.start, b = next ? next.start : Core.sessionEnd();
+  selectTime(extend ? Math.min(a, start) : a, extend ? Math.max(b, end) : b, "section");
+}
+function timeDown(e, lane) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const r = lane.getBoundingClientRect(), total = songLength(), beat = Core.samplesPerBeat();
+  const raw = (ev) => Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * total);
+  // Magnetic: the section starts first, then the beats.
+  const at = (ev) => {
+    const v = raw(ev);
+    if (ev.ctrlKey || ev.metaKey) return v;
+    const m = S.session.markers.find((x) => Math.abs(x.start - v) / total * r.width < 7);
+    return m ? m.start : Math.round(v / beat) * beat;
+  };
+  if (e.altKey) {
+    const to = (ev) => { scrubMeters(); S.transport.playhead = raw(ev); tick(); };
+    to(e);
+    return follow(e, (dx, dy, ev) => to(ev), () => { endScrubMeters(); d("transport.locate", { at: S.transport.playhead }, "scrub (mix timeline)"); });
+  }
+  if (e.detail === 2) {
+    const m = [...S.session.markers].reverse().find((x) => x.start <= raw(e));
+    return m && timeSection(m, e.shiftKey);
+  }
+  const { start, end } = S.edit.selection;
+  // Shift extends the selection from its far end.
+  const from = e.shiftKey ? (Math.abs(raw(e) - start) < Math.abs(raw(e) - end) ? end : start) : at(e);
+  const sel = h("i", { cls: "gtl-sel" });
+  let to = at(e);
+  const show = () => {
+    const a = Math.min(from, to), b = Math.max(from, to);
+    Object.assign(sel.style, { left: pct(a), width: (b - a) / total * 100 + "%" });
+    lane.querySelector(".gtl-sel")?.remove();
+    lane.append(sel);
+    showPos(e, `${barsText(a)} – ${barsText(b)}`, "Ctrl: no snap · Escape cancels");
+  };
+  follow(e, (dx, dy, ev) => { to = at(ev); show(); }, (ok, moved) => {
+    hidePos();
+    if (!ok) return render();
+    if (!moved && !e.shiftKey) return locate(from, "mix timeline");
+    if (!moved) to = at(e);
+    selectTime(Math.min(from, to), Math.max(from, to), "mix timeline");
+  });
+}
+const barsText = (at) => { const p = Core.barsBeats(at); return `${p.bar}|${p.beat}`; };
+function showInEdit() {
+  if (!S.edit.selectedTracks.size) d("edit.select", { tracks: visTracks().map((t) => t.id) }, "mix timeline");
+  V.scrollX = Math.max(0, S.edit.selection.start - 40 * S.view.samplesPerPx);
+  d("window.edit", {}, "mix timeline");
+}
+const baseTick = tick;
+tick = function () {
+  baseTick();
+  const head = $("#gtl-head");
+  if (head) head.style.left = pct(S.transport.playhead);
+};
+
 // ---------------- fader dock ----------------
 // The selected tracks (a bus brings its members), or everything. The Master is always last.
 function dockTracks() {
@@ -468,14 +562,26 @@ function dockStrips() {
     return f && f.link.mix && !tracks.slice(i + 1).some((x) => x.folder === f.id) ? [dockStrip(t), groupStrip(f)] : [dockStrip(t)];
   });
 }
+// The dock's top edge: its height against the graph. Dragged faders grow with it.
+const clampDock = (px) => Math.round(Math.max(170, Math.min(px, $("#bottom").parentElement.clientHeight - 120)));
+function dockSplit(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const el = $("#bottom"), from = el.offsetHeight, before = G.dockH;
+  if (e.detail === 2) { G.dockH = 0; return render(); }
+  follow(e, (dx, dy) => { G.dockH = clampDock(from - dy); el.style.height = G.dockH + "px"; }, (ok, moved) => {
+    if (!moved) return;
+    if (!ok) { G.dockH = before; render(); }
+  });
+}
 const baseBottom = renderBottom;
 renderBottom = function () {
   const el = $("#bottom");
   if (V.window !== "mix") { el.classList.remove("gdock"); return baseBottom(); }
   el.className = "bottom gdock";
-  el.style.height = "";
+  el.style.height = G.dockH ? clampDock(G.dockH) + "px" : "";
   const all = !mixTracks().some((t) => selected(t) && t.kind !== "Master");
-  el.replaceChildren(h("div", { cls: "gdock-head" }, h("b", {}, "Faders"), h("span", {}, all ? "all tracks · select nodes to narrow" : "selection")),
+  el.replaceChildren(h("div", { cls: "gsplit", title: "Drag to resize the faders, double-click to reset", onmousedown: dockSplit }), h("div", { cls: "gdock-head" }, h("b", {}, "Faders"), h("span", {}, all ? "all tracks · select nodes to narrow" : "selection")),
     h("div", { cls: "gstrips" }, ...dockStrips()));
 };
 const baseTabs = renderTabs;

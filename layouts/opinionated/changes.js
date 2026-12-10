@@ -137,7 +137,10 @@ window.SC_CHANGES = [
   { area: "Mix", title: "Groups are frames, the same as the Edit window's",
     detail: "A folder group (Ctrl+G) is a dashed frame around its tracks. Drag a track in or out to change members; right-click the name to link, rename, ungroup or sum the tracks to a bus. In a linked group, faders move together (Ctrl moves one alone, Shift is fine adjustment), and the group has its own strip whose fader offsets them all.",
     reason: "A bus changes the sound, a group only links controls. Drawing one as a node and the other as a frame keeps the difference visible, and one group object serves both windows." },
+  { area: "Mix", title: "A timeline above the graph",
+    detail: "The toolbar of the mixer shows the song: bars, sections and clips. Click to put the playhead, drag to select (Shift extends, Ctrl frees the snap), Alt-drag to scrub, click a section to go there and double-click to select it. Space plays the selection, Shift+Space and the loop button loop it. It is the Edit window's selection; Edit ⤢ opens that window there.",
+    reason: "Mixing is mostly listening to one part again and again. Choosing that part should not mean leaving the mixer." },
   { area: "Mix", title: "Faders in a dock under the graph",
-    detail: "Faders, pan, S, M, send levels and meters side by side in the bottom panel, for the selected nodes (a bus brings its tracks) or all of them. The nodes have no faders.",
+    detail: "Faders, pan, S, M, send levels and meters side by side in the bottom panel, for the selected nodes (a bus brings its tracks) or all of them. Drag its top edge to trade graph space for longer faders. The nodes have no faders.",
     reason: "The graph answers where sound goes, the dock how loud. Balancing needs faders aligned next to each other, which a free canvas cannot give." },
 ];

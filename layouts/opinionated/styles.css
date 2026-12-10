@@ -533,7 +533,9 @@ button { font: inherit; color: inherit; }
 .gbar { position: absolute; left: 0; top: 0; right: 0; padding: 8px 10px; background: #1b1b1be6; display: flex; gap: 8px; align-items: center; z-index: 5; }
 .ghint { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .glasso { position: fixed; border: 1px solid #8cc4ff; background: #3d7fd030; z-index: 90; pointer-events: none; }
-.bottom.gdock { display: grid; grid-template-rows: 22px 1fr; height: 260px; }
+.bottom.gdock { display: grid; grid-template-rows: 6px 22px 1fr; height: 266px; }
+.gsplit { cursor: ns-resize; background: var(--line); }
+.gsplit:hover { background: var(--accent); }
 .gdock-head { display: flex; gap: 10px; align-items: center; padding: 0 12px; color: var(--text-dim); font-size: 12px; border-bottom: 1px solid var(--line); }
 .gstrips { display: flex; gap: 4px; padding: 6px 8px; overflow-x: auto; min-height: 0; }
 .gstrip { width: 78px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid transparent; border-radius: 4px; padding: 3px; font-size: 11px; min-height: 0; }
@@ -553,3 +555,17 @@ button { font: inherit; color: inherit; }
 .gvmeter { width: 7px; background: #111; border-radius: 2px; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
 .gvmeter i { width: 100%; height: 0; }
 .gdb { font-family: var(--mono); }
+.gtl { flex: 1; min-width: 200px; display: grid; grid-template-rows: 11px 1fr 17px; background: #181818; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.gtl-bars, .gtl-names { position: relative; overflow: hidden; }
+.gbarnum { position: absolute; top: -1px; font-size: 9px; color: var(--text-dim); padding-left: 2px; border-left: 1px solid #555; line-height: 11px; }
+.gtl-lane { position: relative; overflow: hidden; cursor: text; min-height: 0; }
+.gtl-lane canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; filter: saturate(.55) brightness(.75); }
+.gtl-lane i { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.gtl-mark { width: 1px; background: #fff5; }
+.gtl-sel { background: #8cc4ff40; border-left: 1px solid #8cc4ff; border-right: 1px solid #8cc4ff; box-sizing: border-box; }
+.gtl-loop { border-top: 4px solid #e0b050; box-sizing: border-box; }
+.gtl-head { width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 3px #000; }
+.gtl-names span { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border-left: 1px solid #555; padding: 0 5px; font-size: 11px; line-height: 17px; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.gtl-names span:hover { background: var(--panel-3); }
+.toolbar > .tbtn { align-self: center; }
+.toolbar:has(.gtl) .lcd { min-width: 370px; } /* a selection must not shift the timeline under the pointer */
