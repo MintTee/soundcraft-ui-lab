@@ -353,7 +353,6 @@ button { font: inherit; color: inherit; }
 .edit > .rulers { grid-column: 1 / -1; }
 .edit > .tracks-scroll { grid-column: 1; grid-row: 2; scrollbar-width: none; }
 .edit > .minimap.v { grid-column: 2; grid-row: 2; }
-.edit > .hrow { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: var(--header-w) minmax(0, 1fr); min-width: 0; }
 .mmlabel { background: var(--panel); font-size: 11px; color: var(--text-dim); text-align: right; padding-right: 6px; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; }
 .minimap { position: relative; overflow: hidden; background: #181818; border: 1px solid #333; user-select: none; min-width: 0; min-height: 0; }
 .minimap canvas { position: absolute; left: 0; top: 0; filter: saturate(.55) brightness(.8); }
@@ -426,8 +425,8 @@ button { font: inherit; color: inherit; }
 .sflag.chord { border-color: #f0c419; margin-left: 90px; }
 .tempo-value { position: absolute; bottom: 1px; font-size: 10px; color: #3fbf6a; pointer-events: none; padding-left: 5px; }
 .cmark { position: absolute; top: 15px; bottom: 0; border-left: 1px solid #f0c419; padding-left: 3px; font-size: 10px; color: #f0c419; white-space: nowrap; z-index: 3; cursor: pointer; text-shadow: 0 0 3px #000; }
-.edit { grid-template-rows: auto 1fr 46px; }
-.mmcol { display: grid; grid-template-rows: minmax(0, 1fr) 18px; min-width: 0; min-height: 0; }
+.edit { grid-template-rows: auto 1fr; }
+.mmcol { flex: 1; display: grid; grid-template-rows: minmax(0, 1fr) 18px; min-width: 0; min-height: 0; }
 /* Song sections under the overview: a bracket and a name each, no filled blocks. */
 .sections { position: relative; overflow: hidden; user-select: none; }
 .section { position: absolute; top: 2px; bottom: 1px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; font-size: 11px; line-height: 13px; color: var(--text); cursor: pointer; box-sizing: border-box; margin-left: 1px; border: solid #8a8a8a; border-width: 2px 1px 0; }

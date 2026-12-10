@@ -295,7 +295,8 @@ function renderEdit() {
   mmTracks = minimap(true, trackMap, "Tracks: drag the box to scroll, its edges to resize all tracks, wheel to resize");
   el.classList.add("has-master");
   const strip = h("div", { cls: "sections" });
-  el.replaceChildren(masterMeter(), rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), h("div", { cls: "mmcol" }, mmTime, strip)), mmTracks);
+  el.replaceChildren(masterMeter(), rulers, tracks, mmTracks);
+  $("#toolbar").append(h("div", { cls: "mmcol" }, mmTime, strip)); // the overview takes the rest of the toolbar
   const total = timeMap.get().total, ms = S.session.markers;
   strip.append(...ms.map((m, i) => h("div", { cls: "section", title: m.name + ". Click: go there. Double-click: select the section",
     style: { left: m.start / total * 100 + "%", width: `calc(${((ms[i + 1]?.start ?? Core.sessionEnd()) - m.start) / total * 100}% - 3px)` },
