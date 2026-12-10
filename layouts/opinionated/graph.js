@@ -104,7 +104,7 @@ const SOLO = "Solo: only what passes through here. Shift-click: add to the soloe
 // Solo and Mute on tracks and buses (the Master only mutes). Other nodes have an amount bar.
 const smbOf = (n) => {
   const t = M.trackOf(n);
-  return t ? [n.type === "track" ? btn("rec", "", t.mixer.arm, "Record arm", () => d("mix.record_arm", { tracks: [t.id] }, "node")) : null,
+  return t ? [recordArmButton(t, "node"),
     n.type === "master" ? null : btn("solo", "S", M.soloed(n), SOLO, (e) => soloClick(e, linked(t), "node")),
     btn("mute", "M", M.muted(n), "Mute", () => d("mix.mute", { tracks: linked(t) }, "node"))] : [];
 };

@@ -1280,6 +1280,14 @@ const autoShown = (t) => V.bottom === "automation" && autoTrack()?.id === t.id; 
 const autoButton = (t) => h("span", { cls: "hb auto" + (autoShown(t) ? " on" : "") + (writes(t) ? " armed" : "") + (hasAuto(t) ? " has" : ""),
   title: writes(t) ? `Automation is in ${t.mixer.automation.toLowerCase()}: fader moves are recorded` : "Show or hide the automation editor" + (hasAuto(t) ? " (this track has automation)" : ""),
   onclick: (e) => { e.stopPropagation(); d("demo.automation_editor", { track: t.id }, "track header"); } }, "Auto");
+function recordArmButton(t, source) {
+  if (!["Audio", "Instrument", "Midi"].includes(t.kind)) return null;
+  const armed = !!t.mixer.arm;
+  return h("button", { type: "button", cls: "hb rec" + (armed ? " on" : ""), title: armed ? "Disarm track" : "Arm track",
+    "aria-label": "Record arm", "aria-pressed": String(armed),
+    onmousedown: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation(),
+    onclick: (e) => { e.stopPropagation(); d("mix.record_arm", { tracks: [t.id] }, source); } });
+}
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
   // A folder's Solo and Mute act on all its tracks; with its Mix link, so do a member's.
@@ -1291,10 +1299,7 @@ function headerButtons(t, mini) {
     h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title, onclick: (e) => { e.stopPropagation(); click(e); } }, txt);
   const solo = hb("solo", "S", "mix.solo", lit("solo"), "Solo: this one alone. Shift-click: add to the soloed ones", (e) => soloClick(e, ids, "track header"));
   const mute = hb("mute", "M", "mix.mute", lit("mute"), "Mute");
-  if (mini) return h("div", { cls: "btns mini" }, solo, mute, autoButton(t));
-  const canRec = k === "Audio" || k === "Instrument";
-  return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }),
-    solo, mute, autoButton(t));
+  return h("div", { cls: "btns" + (mini ? " mini" : "") }, recordArmButton(t, "track header"), solo, mute, autoButton(t));
 }
 // "Off" is not a mode here: it is the bypass toggle on the automation lane.
 const AUTO = ["Read", "Touch", "Latch", "Write"];
@@ -1314,8 +1319,7 @@ const nextAuto = (m) => AUTO[(AUTO.indexOf(m) + 1) % AUTO.length].toLowerCase();
 function trackRow(t, grid) {
   if (t.kind === "Folder") return folderRow(t, grid);
   const ht = trackHeight(t);
-  // The header shows more as the track grows: name and automation; Solo and Mute; then record
-  // and input (MEDIUM). A very short track draws its clips as plain blocks.
+  // Compact headers keep the same track controls. Very short tracks draw clips as plain blocks.
   const head = h("div", { cls: "track-head", style: { height: ht + "px" }, oncontextmenu: (e) => trackMenu(e, t) },
     grip(t),
     h("div", { cls: "body" + (ht <= FOLDED ? " folded" : "") },
