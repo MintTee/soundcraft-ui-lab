@@ -63,6 +63,22 @@
   Core.dispatch("mix.sidechain", { track: named2("Bass").id, block: block("Bass", "Comp"), source: named2("Kick").id }, "demo setup");
   ["Guitars", "Synths"].forEach((n) => Core.dispatch("mod.connect", { source: named2("Vox").id, track: named2(n).id, block: block(n, "EQ7"), param: "3 kHz gain", amount: -6 }, "demo setup"));
   Mixer.build();
+  const seedCurve = (target, param, name, arrangement, clip, local) => {
+    const { node } = Core.dispatch("graph.automate", { node: target.id, param }, "demo setup");
+    Mixer.node(node).name = name;
+    Core.dispatch("graph.automation_points", { node, points: arrangement }, "demo setup");
+    if (clip) Core.dispatch("graph.automation_points", { node, clip: clip.id, points: local }, "demo setup");
+  };
+  const points = (pairs, span = bar) => pairs.map(([time, v, c = 0]) => ({ t: Math.round(time * span), v, c }));
+  const master = named2("Master 1");
+  const songEnd = Math.max(...S.session.tracks.flatMap((t) => t.clips.map((c) => c.start + c.length)));
+  seedCurve(Mixer.faderOf(Mixer.rootOf(master.id).id), "level", "Master outro fade",
+    points([[0, master.mixer.volume], [songEnd / bar - 4, master.mixer.volume, 0.3], [songEnd / bar, -60]]));
+  const lead = named2("Lead");
+  const leadClip = lead.clips.find((c) => c.kind === "Midi");
+  const instrument = Mixer.line(Mixer.rootOf(lead.id).id).nodes.find((n) => n.type === "instrument");
+  seedCurve(instrument, "Cutoff", "Lead clip sweep", points([[0, 62]]), leadClip,
+    points([[0, 24, 0.25], [0.5, 96, -0.2], [1, 38]], leadClip.length));
   S.undo.length = undo;
   S.edit.selectedTracks = new Set(); // so that the dock opens with every fader
 })();
