@@ -7,7 +7,7 @@ const Mixer = (() => {
   const S = Core.state, MAIN = "Out 1-2";
   const PLUGINS = { EQ7: { "Low gain": 0, "3 kHz gain": 0, "High gain": 0 }, Comp: { Threshold: -18, Ratio: 4, Makeup: 0 }, Gate: { Threshold: -40 },
     DeEsser: { Threshold: -24 }, Reverb: {}, Delay: {}, Saturator: { Drive: 6 }, Limiter: { Ceiling: -1 }, Amp: { Drive: 12 } };
-  const RANGES = { level: [-90, 12, "dB"], pan: [-1, 1, "pan"], position: [0, 100, "%"], activity: [0, 100, "%"], muted: [0, 1, "on"],
+  const RANGES = { level: [-90, 12, "dB"], pan: [-1, 1, "pan"], position: [0, 100, "%"], amount: [0, 100, "%"], muted: [0, 1, "on"],
     attack: [1, 500, "ms"], release: [10, 2000, "ms"], quiet: [-90, 100, ""], loud: [-90, 100, ""], Threshold: [-60, 0, "dB"], Ratio: [1, 20, ":1"],
     Makeup: [0, 24, "dB"], "Low gain": [-12, 12, "dB"], "3 kHz gain": [-12, 12, "dB"], "High gain": [-12, 12, "dB"], Drive: [0, 24, "dB"], Ceiling: [-12, 0, "dB"] };
   // primary: the parameter shown on the node, and the one the Edit window automates.
@@ -18,7 +18,7 @@ const Mixer = (() => {
     gain: { name: "Gain", ins: ["in"], out: "sound", acts: true, params: { level: 0 }, primary: "level" },
     pan: { name: "Pan", ins: ["in"], out: "sound", acts: true, params: { pan: 0 }, primary: "pan" },
     mute: { name: "Mute", ins: ["in"], out: "sound", acts: true, params: { muted: 0 }, primary: "muted" },
-    plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "activity" },
+    plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
     crossfader: { name: "Crossfader", ins: ["a", "b"], out: "sound", acts: true, params: { position: 50 }, primary: "position" },
     envelope: { name: "Envelope", ins: ["in"], out: "control", acts: true, params: { attack: 10, release: 150, quiet: 0, loud: -12 } },
     automation: { name: "Automation", ins: [], out: "control", acts: true, params: {} },
@@ -37,7 +37,7 @@ const Mixer = (() => {
   const drivers = (id, param) => g().cables.filter((c) => c.to === id && c.param === param);
   const drives = (id, param) => g().cables.filter((c) => c.from === id && c.fromParam === param);
   const range = (n, param) => RANGES[param] || [0, 100, ""];
-  const params = (n) => [...(TYPES[n.type].acts ? ["activity"] : []), ...Object.keys(n.params)];
+  const params = (n) => [...(TYPES[n.type].acts ? ["amount"] : []), ...Object.keys(n.params)];
   const label = (n) => trackOf(n)?.name || n.name;
   // Mute and Solo belong to tracks and buses; every other node is bypassed instead.
   const muted = (n) => !!trackOf(n)?.mixer.mute;
@@ -86,13 +86,13 @@ const Mixer = (() => {
   // (a percentage is scaled, a level or a pan is added to).
   function value(n, param, at = S.transport.playhead) {
     const [lo, hi, unit] = range(n, param);
-    let v = param === "activity" ? n.activity : n.params[param];
+    let v = param === "amount" ? n.amount : n.params[param];
     const ds = drivers(n.id, param).map((c) => ({ c, s: node(c.from) }));
-    for (const { c, s } of ds) if (s.type === "automation" && !c.fromParam && s.points.length) v += (curve(s.points, at) / (unit === "pan" ? 100 : 1) - v) * s.activity / 100;
+    for (const { c, s } of ds) if (s.type === "automation" && !c.fromParam && s.points.length) v += (curve(s.points, at) / (unit === "pan" ? 100 : 1) - v) * s.amount / 100;
     for (const { c, s } of ds) {
       if (s.type === "automation" && !c.fromParam) continue;
       let x, amount = 1;
-      if (s.type === "envelope" && !c.fromParam) { x = s.params.quiet + (s.params.loud - s.params.quiet) * (ENVS.get(s.id) || 0); amount = s.activity / 100; }
+      if (s.type === "envelope" && !c.fromParam) { x = s.params.quiet + (s.params.loud - s.params.quiet) * (ENVS.get(s.id) || 0); amount = s.amount / 100; }
       else {
         x = value(s, c.fromParam, at);
         const [from, to, other] = range(s, c.fromParam);
@@ -120,7 +120,7 @@ const Mixer = (() => {
     const visit = (id) => {
       if (out.has(id)) return out.get(id);
       out.set(id, 0);
-      const n = node(id), act = TYPES[n.type].acts ? value(n, "activity", at) / 100 : 1;
+      const n = node(id), act = TYPES[n.type].acts ? value(n, "amount", at) / 100 : 1;
       const port = (p) => Math.sqrt(soundIn(id).filter((c) => c.port === p && !c.mute && (n.type === "envelope" || open(c))).reduce((s, c) => s + visit(c.from) ** 2, 0));
       let l;
       if (n.type === "track") l = source(trackOf(n));
@@ -145,7 +145,7 @@ const Mixer = (() => {
   // ---------------- building blocks ----------------
   function make(type, plugin, extra = {}) {
     const t = TYPES[type];
-    const n = { id: ++g().seq, type, plugin, name: plugin || t.name, activity: 100, params: { ...(type === "plugin" ? PLUGINS[plugin] : t.params) }, ...(type === "automation" ? { points: [] } : {}), ...extra };
+    const n = { id: ++g().seq, type, plugin, name: plugin || t.name, amount: 100, params: { ...(type === "plugin" ? PLUGINS[plugin] : t.params) }, ...(type === "automation" ? { points: [] } : {}), ...extra };
     g().nodes.push(n);
     return n;
   }
@@ -170,7 +170,7 @@ const Mixer = (() => {
     ins.forEach((c) => { if (main) { c.to = main.to; c.port = main.port; } else drop(c); });
     outs.forEach((c) => { if (c !== main && before) cable(before.from, c.to, { port: c.port, branch: true }); drop(c); });
   }
-  const copy = (x) => make(x.type, x.plugin, { name: x.name, params: { ...x.params }, activity: x.activity });
+  const copy = (x) => make(x.type, x.plugin, { name: x.name, params: { ...x.params }, amount: x.amount });
 
   // ---------------- the tracks, as the Edit window reads them ----------------
   const keyOf = (t, n, param) => (param === "level" && faderOf(rootOf(t.id).id) === n ? "volume" : "b" + n.id + (param === TYPES[n.type].primary ? "" : ":" + param));
@@ -187,14 +187,14 @@ const Mixer = (() => {
     return a;
   }
   // The value of a block as the Edit window writes it: pan in -100..100.
-  const editValue = (n) => (n.type === "pan" ? n.params.pan * 100 : n.type === "plugin" ? n.activity : n.params[TYPES[n.type].primary]);
+  const editValue = (n) => (n.type === "pan" ? n.params.pan * 100 : n.type === "plugin" ? n.amount : n.params[TYPES[n.type].primary]);
   // A block for the Edit window, also for a node that is not on the track's line.
   function block(id) {
     const [nid, param] = String(id).split(":"), n = node(+nid);
     if (!n) return null;
-    if (!param || param === TYPES[n.type].primary) return { id: n.id, type: INLINE.has(n.type) ? n.type : "plugin", plugin: n.plugin, name: n.name, bypass: n.activity === 0, value: INLINE.has(n.type) ? editValue(n) : n.params[TYPES[n.type].primary] ?? n.activity };
+    if (!param || param === TYPES[n.type].primary) return { id: n.id, type: INLINE.has(n.type) ? n.type : "plugin", plugin: n.plugin, name: n.name, bypass: n.amount === 0, value: INLINE.has(n.type) ? editValue(n) : n.params[TYPES[n.type].primary] ?? n.amount };
     const unit = range(n, param)[2];
-    return { id: nid + ":" + param, type: unit === "pan" ? "pan" : unit === "%" ? "plugin" : "gain", name: `${n.name} ${param}`, value: param === "activity" ? n.activity : n.params[param] };
+    return { id: nid + ":" + param, type: unit === "pan" ? "pan" : unit === "%" ? "plugin" : "gain", name: `${n.name} ${param}`, value: param === "amount" ? n.amount : n.params[param] };
   }
   function newRoot(t, to) {
     const type = t.kind === "Aux" ? "bus" : t.kind === "Master" ? "master" : "track";
@@ -276,7 +276,7 @@ const Mixer = (() => {
       let last = rootOf(t.id);
       const add = (n) => { cable(last.id, n.id); last = n; return n; };
       for (const b of blocks) {
-        const n = add(make(b.type, b.plugin, { activity: b.bypass ? 0 : 100 }));
+        const n = add(make(b.type, b.plugin, { amount: b.bypass ? 0 : 100 }));
         if (b.type === "gain") n.params.level = b.value || 0;
         ids.set(t.id + ":" + b.id, n);
       }
@@ -437,7 +437,7 @@ const Mixer = (() => {
         if (!n || (p.param !== "invert" && !params(n).includes(p.param))) return fail("no such parameter");
         return step("Change " + p.param, () => {
           if (p.param === "invert") n.invert = !!p.value;
-          else { const v = clamp(p.value, ...range(n, p.param).slice(0, 2)); if (p.param === "activity") { if (v === 0) n.was = p.was || n.activity || n.was; n.activity = v; } else n.params[p.param] = v; }
+          else { const v = clamp(p.value, ...range(n, p.param).slice(0, 2)); if (p.param === "amount") { if (v === 0) n.was = p.was || n.amount || n.was; n.amount = v; } else n.params[p.param] = v; }
           return { node: n.id, value: p.value };
         });
       },
@@ -445,8 +445,8 @@ const Mixer = (() => {
         const list = several(p).filter((n) => TYPES[n.type].acts);
         if (!list.length) return fail("nothing to bypass");
         return step("Bypass", () => {
-          const on = p.value ?? !list.every((n) => n.activity === 0);
-          list.forEach((n) => { if (on) { n.was = n.activity || n.was; n.activity = 0; } else if (!n.activity) n.activity = n.was || 100; });
+          const on = p.value ?? !list.every((n) => n.amount === 0);
+          list.forEach((n) => { if (on) { n.was = n.amount || n.was; n.amount = 0; } else if (!n.amount) n.amount = n.was || 100; });
           return { value: on };
         });
       },
@@ -497,11 +497,11 @@ const Mixer = (() => {
         const [id, param] = String(p.block).split(":"), x = node(+id);
         if (p.name) x.name = p.name;
         if (p.invert !== undefined) x.invert = p.invert;
-        if (p.bypass !== undefined) { if (p.bypass) { x.was = x.activity || x.was; x.activity = 0; } else x.activity = x.was || 100; }
+        if (p.bypass !== undefined) { if (p.bypass) { x.was = x.amount || x.was; x.amount = 0; } else x.amount = x.was || 100; }
         if (p.value !== undefined) {
           const key = param || TYPES[x.type].primary;
           const v = clamp(x.type === "pan" ? p.value / 100 : p.value, ...range(x, key).slice(0, 2));
-          if (key === "activity") x.activity = v; else x.params[key] = v;
+          if (key === "amount") x.amount = v; else x.params[key] = v;
         }
         return { block: p.block };
       }),

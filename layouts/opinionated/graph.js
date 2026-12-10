@@ -13,7 +13,7 @@ const dbText = (db) => (db <= -89.5 ? "-∞" : (db > 0 ? "+" : "") + db.toFixed(
 const fmt = (unit, v) => (unit === "dB" ? dbText(v) : unit === "%" ? Math.round(v) + "%" : unit === "pan" ? (Math.abs(v) < 0.005 ? "C" : Math.round(Math.abs(v) * 100) + (v < 0 ? " L" : " R"))
   : unit === ":1" ? v.toFixed(1) + ":1" : unit === "ms" ? Math.round(v) + " ms" : unit === "on" ? (v >= 0.5 ? "muting" : "open") : String(+v.toFixed(1)));
 const STEP = { dB: 0.5, "%": 5, pan: 0.05, ":1": 0.5, ms: 10, on: 1, "": 1 };
-const base = (n, p) => (p === "activity" ? n.activity : n.params[p]);
+const base = (n, p) => (p === "amount" ? n.amount : n.params[p]);
 const isRoot = (n) => !!M.TYPES[n.type].root;
 const isOpenable = (n) => Object.keys(n.params).some((p) => p !== M.TYPES[n.type].primary);
 
@@ -64,7 +64,7 @@ function rows() {
 // ---------------- stacks: copies into a bus, one row per source ----------------
 // A gain fed by a copy and feeding one bus. Dragged away (G.pos) it is a free node again.
 function stackBus(n, wherever) {
-  if (n.type !== "gain" || (!wherever && G.pos[n.id]) || M.drivers(n.id, "activity").length || M.drives(n.id, "activity").length) return null;
+  if (n.type !== "gain" || (!wherever && G.pos[n.id]) || M.drivers(n.id, "amount").length || M.drives(n.id, "amount").length) return null;
   const ins = M.soundIn(n.id), outs = M.soundOut(n.id);
   if (ins.length !== 1 || !ins[0].branch || outs.length !== 1 || outs[0].mute) return null;
   const to = M.node(outs[0].to);
@@ -88,10 +88,10 @@ function levelBar(n) {
     } }, h("i", { style: { width: POS(Math.max(-90, n.params.level)) * 100 + "%" } }));
 }
 function rowEl(n, bus) {
-  const el = h("div", { cls: "gnode gstacked" + (G.sel.has(n.id) ? " sel" : "") + (n.activity === 0 ? " off" : ""), "data-node": n.id, title: `${sourceName(n)} → ${M.label(bus)} · drag out to free it · right-click: more`,
+  const el = h("div", { cls: "gnode gstacked" + (G.sel.has(n.id) ? " sel" : "") + (n.amount === 0 ? " off" : ""), "data-node": n.id, title: `${sourceName(n)} → ${M.label(bus)} · drag out to free it · right-click: more`,
     onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
     h("span", { cls: "gin", "data-port": "in" }), h("span", { cls: "gname" }, sourceName(n)),
-    n.activity < 100 ? h("span", { cls: "gtag" }, Math.round(n.activity) + "%") : null, n.invert ? h("b", { cls: "ginv on" }, "ø") : null,
+    n.amount < 100 ? h("span", { cls: "gtag" }, Math.round(n.amount) + "%") : null, n.invert ? h("b", { cls: "ginv on" }, "ø") : null,
     pill(n, "level", "gval"), levelBar(n), h("span", { cls: "gmeter", "data-g": n.id }, h("i")));
   el.style.setProperty("--c", colorOf(n));
   return el;
@@ -101,16 +101,16 @@ function rowEl(n, bus) {
 const stop = { onmousedown: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() };
 const btn = (cls, text, on, title, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title, ...stop, onclick: click }, text);
 const SOLO = "Solo: only what passes through here. Shift-click: add to the soloed ones";
-// Solo and Mute on tracks and buses (the Master only mutes). Other nodes have an activity bar.
+// Solo and Mute on tracks and buses (the Master only mutes). Other nodes have an amount bar.
 const smbOf = (n) => {
   const t = M.trackOf(n);
   return t ? [n.type === "master" ? null : btn("solo", "S", M.soloed(n), SOLO, (e) => soloClick(e, linked(t), "node")),
     btn("mute", "M", M.muted(n), "Mute", () => d("mix.mute", { tracks: linked(t) }, "node"))] : [];
 };
-// Bypass is activity 0 %; switching back returns each node to the value it had.
+// Bypass is amount 0 %; switching back returns each node to the value it had.
 function toggle(list, src) {
   const acting = list.filter((x) => M.TYPES[x.type].acts);
-  if (acting.length) d("graph.bypass", { nodes: acting.map((x) => x.id), value: !acting.every((x) => x.activity === 0) }, src);
+  if (acting.length) d("graph.bypass", { nodes: acting.map((x) => x.id), value: !acting.every((x) => x.amount === 0) }, src);
 }
 // Every parameter on screen is a .gparam: something a cable can start at or end on.
 function pill(n, p, cls) {
@@ -120,26 +120,26 @@ function pill(n, p, cls) {
     onwheel: (e) => { e.preventDefault(); e.stopPropagation(); bump(n, p, e.deltaY < 0 ? 1 : -1, e.ctrlKey); },
     onmousedown: (e) => pillDown(e, n, p), oncontextmenu: (e) => paramMenu(e, n, p) }, cls ? null : p + " ", h("b", { "data-live": n.id + ":" + p }, fmt(unit, base(n, p))));
 }
-// The activity bar: drag along it; double-click switches between 0 % (bypassed) and the value it had.
-let wheeled = null; // the activity before a run of wheel steps: what a double-click brings back
+// The amount bar: drag along it; double-click switches between 0 % (bypassed) and the value it had.
+let wheeled = null; // the amount before a run of wheel steps: what a double-click brings back
 function actBar(n) {
-  return h("span", { cls: "gparam gact" + (n.activity < 100 ? " part" : "") + (M.drivers(n.id, "activity").length ? " driven" : ""), "data-node": n.id, "data-param": "activity",
-    title: "Activity. Double-click: bypass and back (Shift: every node) · drag or wheel · right-click: drive, automate, panel",
+  return h("span", { cls: "gparam gact" + (n.amount < 100 ? " part" : "") + (M.drivers(n.id, "amount").length ? " driven" : ""), "data-node": n.id, "data-param": "amount",
+    title: "Amount. Double-click: bypass and back (Shift: every node) · drag or wheel · right-click: drive, automate, panel",
     onwheel: (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (!wheeled || wheeled.id !== n.id || Date.now() - wheeled.at > 800) wheeled = { id: n.id, from: n.activity };
+      if (!wheeled || wheeled.id !== n.id || Date.now() - wheeled.at > 800) wheeled = { id: n.id, from: n.amount };
       wheeled.at = Date.now();
-      d("graph.set", { node: n.id, param: "activity", value: Math.max(0, Math.min(100, n.activity + (e.deltaY < 0 ? 5 : -5))), was: wheeled.from }, "node");
+      d("graph.set", { node: n.id, param: "amount", value: Math.max(0, Math.min(100, n.amount + (e.deltaY < 0 ? 5 : -5))), was: wheeled.from }, "node");
     },
-    oncontextmenu: (e) => paramMenu(e, n, "activity"), ondblclick: (e) => e.stopPropagation(), onmousedown: (e) => {
+    oncontextmenu: (e) => paramMenu(e, n, "amount"), ondblclick: (e) => e.stopPropagation(), onmousedown: (e) => {
       e.stopPropagation();
       if (e.button !== 0) return;
       if (e.detail === 2) return toggle(e.shiftKey ? gr().nodes : [n], "node");
       const el = e.currentTarget, r = el.getBoundingClientRect(), at = (ev) => Math.round(Math.max(0, Math.min(100, (ev.clientX - r.left) / r.width * 100)));
-      let v = n.activity;
-      follow(e, (dx, dy, ev) => { v = at(ev); el.firstChild.style.width = v + "%"; showPos(ev, `Activity ${v} %`, "Escape cancels"); },
-        (ok, moved) => { if (!moved) return; hidePos(); if (ok) d("graph.set", { node: n.id, param: "activity", value: v }, "node"); else render(); });
-    } }, h("i", { "data-act": n.id, style: { width: n.activity + "%" } }));
+      let v = n.amount;
+      follow(e, (dx, dy, ev) => { v = at(ev); el.firstChild.style.width = v + "%"; showPos(ev, `Amount ${v} %`, "Escape cancels"); },
+        (ok, moved) => { if (!moved) return; hidePos(); if (ok) d("graph.set", { node: n.id, param: "amount", value: v }, "node"); else render(); });
+    } }, h("i", { "data-act": n.id, style: { width: n.amount + "%" } }));
 }
 function about(n) {
   if (n.type === "automation") { const c = gr().cables.find((x) => x.from === n.id && x.param); return c ? `${M.label(M.node(c.to))} ${c.param}` : "no target"; }
@@ -149,9 +149,9 @@ function about(n) {
 function nodeEl(n) {
   const bus = stackBus(n);
   if (bus) return rowEl(n, bus);
-  const type = M.TYPES[n.type], prim = type.primary && type.primary !== "activity" ? type.primary : null, sub = about(n);
+  const type = M.TYPES[n.type], prim = type.primary && type.primary !== "amount" ? type.primary : null, sub = about(n);
   const shown = Object.keys(n.params).filter((p) => p !== prim && (G.open.has(n.id) || M.drivers(n.id, p).length || M.drives(n.id, p).length));
-  const el = h("div", { cls: `gnode t-${n.type}` + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.activity === 0 ? " off" : ""), "data-node": n.id,
+  const el = h("div", { cls: `gnode t-${n.type}` + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.amount === 0 ? " off" : ""), "data-node": n.id,
     onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
     ...type.ins.map((port) => h("span", { cls: "gin" + (type.ins.length > 1 ? " " + port : ""), "data-port": port, title: type.ins.length > 1 ? "Input " + port.toUpperCase() : "Input" })),
     h("div", { cls: "ghead" }, n.type === "bus" || n.type === "master" ? h("b", { cls: "gsigma", title: "Adds its inputs" }, "Σ") : null, h("span", { cls: "gname" }, M.label(n)),
@@ -588,9 +588,9 @@ function nodeMenu(e, n) {
   const type = M.TYPES[n.type], run = (id, p = {}) => () => d(id, { node: n.id, ...p }, "node menu");
   const each = (f, keep = () => true) => M.params(n).filter(keep).map((p) => item(p, () => f(p)));
   menu([
-    type.acts ? item(n.activity === 0 ? "Enable" : "Bypass", () => d("graph.bypass", { nodes: [n.id] }, "node menu")) : null,
+    type.acts ? item(n.amount === 0 ? "Enable" : "Bypass", () => d("graph.bypass", { nodes: [n.id] }, "node menu")) : null,
     isOpenable(n) ? item("Show every parameter", () => { if (!G.open.delete(n.id)) G.open.add(n.id); render(); }, G.open.has(n.id)) : null,
-    stackBus(n) ? item("Activity…", () => typeParam(n, "activity")) : null,
+    stackBus(n) ? item("Amount…", () => typeParam(n, "amount")) : null,
     n.type === "bus" && stackOf(n.id).length ? item("Add the stack to the panel", () => pinMany(stackOf(n.id).map((x) => x.id + ":level"))) : null,
     type.out === "sound" ? { label: "Add after", items: addable((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
     type.acts ? { label: "Add to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
@@ -768,7 +768,7 @@ function strip(key) {
   const fader = h("div", { cls: "gfader", title: "Drag (Shift: fine, Ctrl: leave the group still) · double-click: reset · wheel: one step", onmousedown: (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    if (e.detail === 2) return setParam(n, param, param === "activity" ? 100 : param === "position" ? 50 : Math.max(lo, Math.min(hi, 0)), e.ctrlKey);
+    if (e.detail === 2) return setParam(n, param, param === "amount" ? 100 : param === "position" ? 50 : Math.max(lo, Math.min(hi, 0)), e.ctrlKey);
     const travel = e.currentTarget.clientHeight, from = pos(now);
     let to = now;
     follow(e, (dx, dy) => {
@@ -780,8 +780,8 @@ function strip(key) {
   // A track's strip: the track's S and M; B bypasses its plug-ins. Any other: its node's.
   const effects = t ? M.line(root.id).nodes.filter((x) => x !== n) : [];
   // A track's bar stands for all its effects: double-click only.
-  const fx = effects.length ? h("span", { cls: "gact" + (effects.some((x) => x.activity < 100) ? " part" : ""), title: "The track's effects. Double-click: bypass and back (Shift: every track)",
-    onmousedown: (e) => { e.stopPropagation(); if (e.button === 0 && e.detail === 2) toggle(e.shiftKey ? gr().nodes.filter((x) => !M.faderTrack(x)) : effects, "panel"); } }, h("i", { style: { width: Math.max(...effects.map((x) => x.activity)) + "%" } })) : null;
+  const fx = effects.length ? h("span", { cls: "gact" + (effects.some((x) => x.amount < 100) ? " part" : ""), title: "The track's effects. Double-click: bypass and back (Shift: every track)",
+    onmousedown: (e) => { e.stopPropagation(); if (e.button === 0 && e.detail === 2) toggle(e.shiftKey ? gr().nodes.filter((x) => !M.faderTrack(x)) : effects, "panel"); } }, h("i", { style: { width: Math.max(...effects.map((x) => x.amount)) + "%" } })) : null;
   const buttons = t ? [...smbOf(root), fx] : [actBar(n)];
   const pan = t && effects.find((x) => x.type === "pan");
   const into = !t && stackBus(n, true); // a copy into a bus is named after its source
@@ -846,7 +846,7 @@ drawMeters = function () {
   });
   for (const x of document.querySelectorAll("#gworld .driven")) {
     const n = M.node(+x.dataset.node), p = x.dataset.param, v = M.value(n, p);
-    if (p === "activity") x.firstChild.style.width = v + "%"; else x.querySelector("b").textContent = fmt(M.range(n, p)[2], v);
+    if (p === "amount") x.firstChild.style.width = v + "%"; else x.querySelector("b").textContent = fmt(M.range(n, p)[2], v);
     const bar = p === "level" && x.parentElement.querySelector(".glvl i");
     if (bar) bar.style.width = POS(Math.max(-90, v)) * 100 + "%";
   }
