@@ -65,4 +65,13 @@ window.SC_CHANGES = [
   { area: "Scrub", title: "Scrub without the Scrubber",
     detail: "With Alt held, a drag anywhere scrubs (rulers, tracks, clips, curves, the MIDI Editor), ahead of every other gesture; in the MIDI Editor the notes sound as the playhead crosses them. Dragging the playhead arrow scrubs when the toolbar toggle reads 'Scrub on drag'; set to 'Scrub with Alt', a plain drag only moves the playhead.",
     reason: "Scrubbing is brief and occasional, so a held modifier suits it better than a tool. The toggle lets those who prefer a plain playhead drag keep it." },
+  { area: "Placement", title: "No Shuffle or Slip modes",
+    detail: "A dragged clip lands where you drop it. On the joint of two clips (an orange bar appears and the later clips step aside) it is inserted and pushes them along, together with the other tracks of a linked folder. Delete leaves a gap; Shift+Delete closes it.",
+    reason: "What happens to the neighbours is decided at the drop, where you can see it, instead of by a mode set earlier and easily forgotten." },
+  { area: "Snapping", title: "Magnetic snapping",
+    detail: "Positions are pulled to grid lines, clip edges, markers and the playhead when close, and are free otherwise. Ctrl moves freely. A clip off the grid keeps its offset when moved by grid steps. The same applies to MIDI notes, where Ctrl is pressed after the drag starts (Ctrl at the press drags velocity).",
+    reason: "One behaviour covers Grid, Relative Grid and Slip, so nobody has to switch between them." },
+  { area: "Position", title: "No Spot mode: read and type positions",
+    detail: "A readout beside the pointer shows bar|beat|ticks and time while dragging. Enter with clips selected, or a double-click on Start in the counter, opens a box that takes bar|beat|ticks, m:ss.mmm, hh:mm:ss:ff or seconds.",
+    reason: "Exact placement is an occasional action on the selection, not a state the whole editor should be in." },
 ];

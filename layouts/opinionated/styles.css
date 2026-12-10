@@ -376,3 +376,12 @@ button { font: inherit; color: inherit; }
 .track.sel .lane::after { content: ""; position: absolute; inset: 0; background: #8cc4ff14; border-block: 1px solid #8cc4ff80; pointer-events: none; z-index: 5; }
 .track.sel .track-head .name { background: #8cc4ff; color: #10161d; }
 .track.sel .track-head .name::after { color: #10161d; }
+/* Position: a readout beside the pointer, and a box to type one. */
+#postag { position: fixed; z-index: 100; pointer-events: none; background: #10161df2; color: var(--lcd); border: 1px solid #8cc4ff80; border-radius: 3px; padding: 2px 7px; font: 12px var(--mono); white-space: nowrap; }
+.posbox { position: fixed; z-index: 100; left: 50%; top: 110px; transform: translateX(-50%); display: grid; gap: 4px; background: var(--panel-2); border: 1px solid #8cc4ff; border-radius: 6px; padding: 8px 12px; box-shadow: 0 6px 20px #000a; font-size: 12px; }
+.posbox input { font: 16px var(--mono); background: var(--lcd-bg); color: var(--lcd); border: 1px solid var(--line); border-radius: 3px; padding: 3px 6px; width: 260px; }
+.posbox input.bad { border-color: #e05050; }
+.posbox small { color: var(--text-dim); }
+/* Insert on a joint. */
+.insert-bar { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #ffd27f; box-shadow: 0 0 6px #ffd27f; z-index: 12; pointer-events: none; }
+.clip.pushed { transition: transform .12s; }

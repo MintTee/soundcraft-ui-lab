@@ -158,10 +158,8 @@ function counterParts() {
 }
 function renderToolbar() {
   const e = S.edit, t = S.transport, c = counterParts();
-  const mode = (m) => h("button", { cls: "mode-btn" + (e.mode === m ? " on" : ""), onclick: () => d("edit.mode", { mode: m.toLowerCase() }, "toolbar") }, m.toUpperCase());
   const tool = (n, label) => tbtn(icon(n), "edit.tool", { tool: n }, e.tool.toLowerCase() === n, "", label);
   $("#toolbar").replaceChildren(
-    h("div", { cls: "tgroup" }, h("div", { cls: "mode-grid" }, mode("Shuffle"), mode("Spot"), mode("Slip"), mode("Grid"))),
     h("div", { cls: "tgroup col" },
       h("div", { cls: "row" }, h("button", { cls: "pill scrub-pill" + (V.scrubDrag ? "" : " off"), title: "On: dragging the playhead scrubs. Off: hold Alt to scrub. Alt-drag on the rulers or tracks always scrubs.",
         onclick: () => d("demo.scrub_toggle", {}, "toolbar") }, V.scrubDrag ? "Scrub on drag" : "Scrub with Alt")),
@@ -171,7 +169,7 @@ function renderToolbar() {
         tbtn("▸|", "options.insertion_follows_playback", {}, true, "small"), tbtn("a-z", "options.keyboard_focus", {}, true, "small"))),
     h("div", { cls: "lcd", onclick: () => d("view.main_counter", { format: "min_secs" }, "toolbar") },
       h("div", { cls: "big", id: "lcd-main" }, c.main),
-      h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "Start"), h("span", { id: "lcd-start" }, c.start), h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)),
+      h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "Start"), h("span", { id: "lcd-start", title: "Double-click to type a position (Enter)", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => { ev.stopPropagation(); positionBox(); } }, c.start), h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)),
       h("div", { cls: "sub" }, h("span", { cls: "lbl" }, "Sub"), h("span", { id: "lcd-sub" }, `${c.sub} ▾`)),
       h("div", { cls: "saved" }, S.dirty ? "modified · audio on" : "saved · audio on")),
     h("div", { cls: "gridbox" },
@@ -295,7 +293,93 @@ function withGroups(ids) {
   return [...out];
 }
 const gridSamples = () => Core.samplesPerBeat() * 4 / +S.edit.grid.split("/")[1].split(" ")[0];
-const snap = (v) => Math.round(S.edit.gridOn ? Math.round(v / gridSamples()) * gridSamples() : v);
+// Magnetic snapping: within REACH px, a position is pulled to a clip edge, a marker, the
+// playhead or a grid line (the Grid pill turns the grid's pull off). Ctrl moves freely.
+const REACH = 8;
+let FREE = false;
+for (const type of ["mousedown", "mousemove", "mouseup", "dragover", "drop"]) addEventListener(type, (e) => { FREE = e.ctrlKey || e.metaKey; }, true);
+const gridReach = () => Math.min(REACH * S.view.samplesPerPx, gridSamples() / 3); // never every position
+function magnets(skip) {
+  const out = [0, S.transport.playhead, ...S.session.markers.map((m) => m.start)];
+  for (const t of visTracks()) for (const c of t.clips) if (!skip.includes(c.id)) out.push(c.start, c.start + c.length);
+  return out;
+}
+// The smallest of the candidate corrections, if one is within reach.
+const nearest = (list, reach) => list.reduce((best, x) => (Math.abs(x) <= reach && (best === null || Math.abs(x) < Math.abs(best)) ? x : best), null);
+function snap(v, skip = []) {
+  if (FREE) return Math.round(v);
+  const edge = nearest(magnets(skip).map((m) => m - v), REACH * S.view.samplesPerPx);
+  const line = S.edit.gridOn ? nearest([Math.round(v / gridSamples()) * gridSamples() - v], gridReach()) : null;
+  return Math.round(v + (edge ?? line ?? 0));
+}
+// A move of `by`: either end of the block can catch an edge; its start a grid line; or the move
+// is a whole number of grid steps, so an off-grid clip keeps its offset.
+function snapBy(by, a, b, skip) {
+  if (FREE) return Math.round(by);
+  const edge = nearest(magnets(skip).flatMap((m) => [m - a - by, m - b - by]), REACH * S.view.samplesPerPx);
+  const g = gridSamples();
+  const line = S.edit.gridOn ? nearest([Math.round((a + by) / g) * g - a - by, Math.round(by / g) * g - by], gridReach()) : null;
+  return Math.round(by + (edge ?? line ?? 0));
+}
+// ---- Position readout beside the pointer while dragging. ----
+const posText = (s) => { const { bar, beat, ticks } = Core.barsBeats(s); return `${bar}|${beat}|${String(ticks).padStart(3, "0")} · ${Core.minSecs(s)}`; };
+function showPos(ev, text) {
+  const tag = $("#postag") || document.body.appendChild(h("div", { id: "postag" }));
+  tag.textContent = text;
+  Object.assign(tag.style, { left: Math.min(ev.clientX + 14, innerWidth - tag.offsetWidth - 4) + "px", top: ev.clientY - 28 + "px" });
+}
+const hidePos = () => $("#postag")?.remove();
+addEventListener("mouseup", hidePos, true);
+addEventListener("keydown", (e) => { if (e.key === "Escape") hidePos(); }, true);
+// ---- Typed position: Enter, or double-click Start in the counter. ----
+// "bar|beat|ticks" (beat and ticks optional), "m:ss.mmm", "hh:mm:ss:ff" or seconds as "12.5s".
+function parsePos(text) {
+  const s = text.trim();
+  let m;
+  if ((m = s.match(/^(\d+)(?:[| ]+(\d+))?(?:[| ]+(\d+))?$/))) return Math.round((m[1] - 1) * Core.samplesPerBar() + ((m[2] || 1) - 1 + (m[3] || 0) / 960) * Core.samplesPerBeat());
+  if ((m = s.match(/^(\d+):(\d+):(\d+):(\d+)$/))) return Math.round((m[1] * 3600 + +m[2] * 60 + +m[3] + m[4] / 30) * Core.SR);
+  if ((m = s.match(/^(\d+):(\d+(?:\.\d+)?)$/))) return Math.round((m[1] * 60 + +m[2]) * Core.SR);
+  if ((m = s.match(/^(\d+(?:\.\d+)?)s$/))) return Math.round(m[1] * Core.SR);
+  return null;
+}
+function positionBox() {
+  const ids = [...S.edit.selectedClips].filter((id) => Core.findClip(id)), sel = { ...S.edit.selection };
+  const now = ids.length ? Math.min(...ids.map((id) => Core.findClip(id)[1].start)) : sel.start;
+  const { bar, beat, ticks } = Core.barsBeats(now);
+  const input = h("input", { value: `${bar}|${beat}|${String(ticks).padStart(3, "0")}`, spellcheck: "false" });
+  const box = h("div", { cls: "posbox" }, h("label", {}, ids.length ? (ids.length > 1 ? `Move ${ids.length} clips to` : "Move clip to") : "Go to"), input,
+    h("small", {}, "bar|beat|ticks · m:ss.mmm · hh:mm:ss:ff · 12.5s"));
+  const close = () => { input.onblur = null; box.remove(); };
+  input.onblur = close;
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") return close();
+    if (e.key !== "Enter") return;
+    const to = parsePos(input.value);
+    if (to === null || to < 0) return input.classList.add("bad");
+    close();
+    if (!ids.length) return selectRange([...S.edit.selectedTracks], to, to + sel.end - sel.start, "typed position");
+    if (to === now) return;
+    const r = d("edit.move_clips", { clips: ids, by: to - now }, "typed position");
+    if (r.ok === false) return;
+    const spans = ids.map((id) => Core.findClip(id));
+    selectRange([...new Set(spans.map(([t]) => t.id))], Math.min(...spans.map(([, c]) => c.start)), Math.max(...spans.map(([, c]) => c.start + c.length)), "typed position");
+  };
+  document.body.append(box);
+  input.focus(); input.select();
+}
+// ---- Delete leaves a gap; Shift+Delete closes it. ----
+function deleteSelection(ripple, src) {
+  const { start, end } = S.edit.selection, ids = [...S.edit.selectedClips].filter((id) => Core.findClip(id));
+  const inRange = end > start ? wholeClips([...S.edit.selectedTracks], start, end).whole : [];
+  // Search can select clips that no single range covers; then each clip is its own range.
+  const loose = ids.length && ids.some((id) => !inRange.includes(id));
+  const ranges = loose ? ids.map((id) => { const [t, c] = Core.findClip(id); return { track: t.id, start: c.start, end: c.start + c.length }; })
+    : [...S.edit.selectedTracks].map((track) => ({ track, start, end }));
+  if (!ranges.some((r) => r.end > r.start)) return false;
+  d("edit.clear", { ranges, ripple }, src);
+  return true;
+}
 const laneAt = (e, lane) => Math.max(0, xs(e.clientX - lane.getBoundingClientRect().left));
 function wholeClips(trackIds, a, b) {
   const whole = []; let partial = false;
@@ -361,8 +445,9 @@ function trimDown(e, t, el, left) {
   Object.assign(cv.style, { width: el.clientWidth + "px", right: "auto" }); // keep the waveform still while the edge moves
   const move = (ev) => {
     const dv = (ev.clientX - x0) * S.view.samplesPerPx;
-    if (left) a = Math.min(Math.max(snap(a0 + dv), lo), b0 - minLen);
-    else b = Math.max(Math.min(snap(b0 + dv), hi), a0 + minLen);
+    if (left) a = Math.min(Math.max(snap(a0 + dv, [c.id]), lo), b0 - minLen);
+    else b = Math.max(Math.min(snap(b0 + dv, [c.id]), hi), a0 + minLen);
+    showPos(ev, posText(left ? a : b));
     el.style.left = sx(a) + "px"; el.style.width = (b - a) / S.view.samplesPerPx + "px";
     cv.style.left = (a0 - a) / S.view.samplesPerPx + "px";
   };
@@ -396,7 +481,8 @@ function jointDown(e, t, lane, [l, r]) {
   let j = j0;
   dragging = true;
   const move = (ev) => {
-    j = Math.min(Math.max(snap(j0 + (ev.clientX - x0) * S.view.samplesPerPx), l.start + minLen), rEnd - minLen);
+    j = Math.min(Math.max(snap(j0 + (ev.clientX - x0) * S.view.samplesPerPx, [l.id, r.id]), l.start + minLen), rEnd - minLen);
+    showPos(ev, posText(j));
     le.style.width = (j - l.start) / S.view.samplesPerPx + "px";
     re.style.left = sx(j) + "px"; re.style.width = (rEnd - j) / S.view.samplesPerPx + "px";
     rc.style.left = (j0 - j) / S.view.samplesPerPx + "px";
@@ -450,6 +536,7 @@ function laneDown(e, t, lane) {
   let scroller = $("#tracks-scroll");
   const view0 = [V.scrollX, scroller.scrollTop];
   let moved = false, by = 0, shift = 0, ok = true, restY = 0;
+  let insert = null; // {at, track, tracks} while the pointer is on a joint
   let els = moving ? moving.map((id) => document.querySelector(`.clip[data-clip="${id}"]`)) : [];
   const first = moving ? Core.findClip(moving[0]) : null;
   dragging = true;
@@ -481,17 +568,32 @@ function laneDown(e, t, lane) {
     const at = laneAt(p, lane), row = rowAt(p.clientY);
     if (moving) {
       scroller.classList.add("moving");
-      by = Math.max(snap(first[1].start + at - at0) - first[1].start, -Math.min(...moving.map((id) => Core.findClip(id)[1].start)));
+      const spans = moving.map((id) => Core.findClip(id)[1]);
+      const from = Math.min(...spans.map((c) => c.start)), to = Math.max(...spans.map((c) => c.start + c.length));
+      by = Math.max(snapBy(at - at0, from, to, moving), -from);
       shift = row - vis.indexOf(first[0]);
       ok = moving.every((id) => { const [ct] = Core.findClip(id), to = vis[vis.indexOf(ct) + shift]; return to && to.kind === ct.kind; });
       const rows = document.querySelectorAll("#tracks-scroll .track");
       const dy = ok ? rows[row].getBoundingClientRect().top - rows[vis.indexOf(first[0])].getBoundingClientRect().top : 0;
+      // On the joint of two clips: insert there and push what follows.
+      const px = p.clientX - lane.getBoundingClientRect().left, rest = vis[row].clips.filter((c) => !moving.includes(c.id));
+      const joint = ok && rest.find((c, i) => i && Math.abs(rest[i - 1].start + rest[i - 1].length - c.start) <= 1 && Math.abs(sx(c.start) - px) <= 10);
+      insert = null;
+      if (joint) {
+        by = joint.start - from;
+        const dest = moving.map((id) => vis[vis.indexOf(Core.findClip(id)[0]) + shift].id);
+        insert = { at: joint.start, tracks: withGroups(dest) };
+      }
+      showInsert(insert, to - from, moving);
       els.forEach((el) => { el.style.transform = `translate(${by / S.view.samplesPerPx}px, ${dy}px)`; el.classList.toggle("bad", !ok); });
       lane.style.cursor = "grabbing";
+      showPos(ev, (insert ? "Insert at " : "") + posText(from + by));
     } else {
       const lo = Math.min(row0, row), hi = Math.max(row0, row);
-      setSelection(vis.slice(lo, hi + 1).map((x) => x.id), snap(Math.min(at0, at)), snap(Math.max(at0, at)));
+      const a1 = snap(Math.min(at0, at)), b1 = snap(Math.max(at0, at));
+      setSelection(vis.slice(lo, hi + 1).map((x) => x.id), a1, b1);
       drawSelection();
+      showPos(ev, `${posText(a1)}  →  ${posText(b1)}`);
     }
   };
   const end = (commit) => {
@@ -500,6 +602,7 @@ function laneDown(e, t, lane) {
     pan.stop();
     scroller.classList.remove("moving");
     els.forEach((el) => { el.style.transform = ""; el.classList.remove("bad"); });
+    showInsert(null);
     if (!commit) {
       S.edit.selectedTracks = new Set(before.tracks); S.edit.selection = before.sel; S.edit.selectedClips = before.clips;
       V.scrollX = view0[0]; V.scrollY = view0[1];
@@ -511,8 +614,10 @@ function laneDown(e, t, lane) {
       else selectRange([t.id], snap(at0), snap(at0), "timeline");
     } else if (moving) {
       if (!ok) shift = 0;
-      if (by === 0 && shift === 0) return render();
-      const r = d("edit.move_clips", { clips: moving, by, ...(shift ? { track: vis[vis.indexOf(first[0]) + shift].id } : {}) }, "timeline");
+      if (by === 0 && shift === 0 && !insert) return render();
+      const dest = shift ? { track: vis[vis.indexOf(first[0]) + shift].id } : {};
+      const r = insert ? d("edit.insert_clips", { clips: moving, at: insert.at, tracks: insert.tracks, ...dest }, "timeline, on a joint")
+        : d("edit.move_clips", { clips: moving, by, ...dest }, "timeline");
       if (r.ok === false) return render();
       const spans = moving.map((id) => Core.findClip(id));
       selectRange([...new Set(spans.map(([ct]) => ct.id))], Math.min(...spans.map(([, c]) => c.start)), Math.max(...spans.map(([, c]) => c.start + c.length)), "timeline");
@@ -524,6 +629,22 @@ function laneDown(e, t, lane) {
   const up = () => end(true);
   const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
   addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
+}
+// The insert bar on each pushed track, with the clips after it stepping aside.
+function showInsert(ins, len, moving) {
+  document.querySelectorAll(".insert-bar").forEach((x) => x.remove());
+  document.querySelectorAll("#tracks-scroll .clip.pushed").forEach((el) => { el.classList.remove("pushed"); el.style.transform = ""; });
+  if (!ins) return;
+  for (const id of ins.tracks) {
+    const lane = document.querySelector(`#tracks-scroll .track[data-track="${id}"] .lane`);
+    if (!lane) continue;
+    lane.append(h("div", { cls: "insert-bar", style: { left: sx(ins.at) + "px" } }));
+    for (const c of S.session.tracks.find((t) => t.id === id).clips) {
+      if (moving.includes(c.id) || c.start < ins.at) continue;
+      const el = lane.querySelector(`.clip[data-clip="${c.id}"]`);
+      el.classList.add("pushed"); el.style.transform = `translateX(${len / S.view.samplesPerPx}px)`;
+    }
+  }
 }
 // Height in pixels: the dragged height, or the preset. The smallest height (22 px)
 // is the folded state: one row with the name, Solo and Mute.
@@ -1204,8 +1325,13 @@ const xt = (x) => (x - KB) / MX.zx + MX.scroll;
 const py = (p) => RUL + (MX.top - p) * MX.zy;
 const yp = (y) => Math.ceil(MX.top - (y - RUL) / MX.zy);
 const gridT = () => 3840 / +S.edit.grid.split("/")[1].split(" ")[0];
-const snapT = (t) => (S.edit.gridOn ? Math.round(t / gridT()) * gridT() : Math.round(t));
-const floorT = (t) => (S.edit.gridOn ? Math.floor(t / gridT()) * gridT() : Math.round(t));
+// Magnetic here too. Ctrl at the press drags velocity, so for a free move press it once dragging.
+const tickReach = () => Math.min(REACH / MX.zx, gridT() / 3);
+const snapT = (t) => (FREE || !S.edit.gridOn ? Math.round(t) : Math.round(t + (nearest([Math.round(t / gridT()) * gridT() - t], tickReach()) ?? 0)));
+const floorT = (t) => (S.edit.gridOn && !FREE ? Math.floor(t / gridT()) * gridT() : Math.round(t));
+// A move of `dt` ticks by a note starting at s0: onto a grid line, or a whole number of steps.
+const snapDt = (dt, s0) => (FREE || !S.edit.gridOn ? Math.round(dt)
+  : Math.round(dt + (nearest([Math.round((s0 + dt) / gridT()) * gridT() - s0 - dt, Math.round(dt / gridT()) * gridT() - dt], tickReach()) ?? 0)));
 function midiClip() {
   const all = S.session.tracks.flatMap((t) => t.clips.filter((c) => c.kind === "Midi").map((c) => [t, c]));
   return all.find(([, c]) => S.edit.selectedClips.has(c.id)) || all.find(([t]) => t === midiTrack()) || null;
@@ -1430,13 +1556,14 @@ function rollDown(e) {
     const drag = (ev) => {
       // Distances include what has scrolled past since the drag began.
       const dx = ev.clientX - e.clientX + (MX.scroll - view0[0]) * MX.zx, dy = ev.clientY - e.clientY + (view0[1] - MX.top) * MX.zy;
-      const dt = dx / MX.zx, out = notes.map((n) => [...n]);
+      const raw = dx / MX.zx, dt = mode === "move" ? snapDt(raw, notes[hit][1]) : raw, out = notes.map((n) => [...n]);
       for (const i of sel) {
         const n = out[i], [p0, s0, l0] = notes[i];
-        if (mode === "move") { n[1] = Math.max(0, s0 + snapT(dt)); n[0] = Math.min(127, Math.max(0, p0 - Math.round(dy / MX.zy))); }
+        if (mode === "move") { n[1] = Math.max(0, s0 + dt); n[0] = Math.min(127, Math.max(0, p0 - Math.round(dy / MX.zy))); }
         else if (mode === "end") n[2] = Math.max(minLen, snapT(s0 + l0 + dt) - s0);
         else { const end = s0 + l0; n[1] = Math.max(0, Math.min(end - minLen, snapT(s0 + dt))); n[2] = end - n[1]; }
       }
+      showPos(ev, posText(toSample(c, mode === "end" ? out[hit][1] + out[hit][2] : out[hit][1])));
       MX.live = copy ? [...notes, ...sel.map((i) => out[i])] : out;
       if (copy) MX.sel = new Set(sel.map((_, k) => notes.length + k));
       redraw();
@@ -1470,7 +1597,7 @@ function rollDown(e) {
   const st = Math.max(0, floorT(xt(x))), p = Math.min(127, Math.max(0, yp(y)));
   MX.live = [...notes, [p, st, MX.lastLen, 100]];
   redraw();
-  follow(e, (dx) => { const n = MX.live[MX.live.length - 1]; n[2] = Math.max(gridT(), snapT(xt(x + dx)) - st); redraw(); }, (ok, moved) => {
+  follow(e, (dx, dy, ev) => { const n = MX.live[MX.live.length - 1]; n[2] = Math.max(FREE ? 15 : gridT(), snapT(xt(x + dx)) - st); showPos(ev, posText(toSample(c, st + n[2]))); redraw(); }, (ok, moved) => {
     const live = MX.live; MX.live = null;
     if (!ok) return redraw();
     if (moved) MX.lastLen = live[live.length - 1][2];
@@ -1941,7 +2068,6 @@ $("#debug-head").onmousedown = (e) => {
 // ---------------- keys ----------------
 const KEYS = {
   " ": ["transport.toggle"], Home: ["transport.rtz"], End: ["transport.go_to_end"],
-  F1: ["edit.mode", { mode: "shuffle" }], F2: ["edit.mode", { mode: "slip" }], F3: ["edit.mode", { mode: "spot" }], F4: ["edit.mode", { mode: "grid" }],
 
   "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"], "C-0": ["view.zoom_fit"],
   "C-d": ["demo.debug.toggle"], "C-S-D": ["demo.changes.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
@@ -1955,7 +2081,13 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }
   if (rollKey(e)) return;
-  if (e.key === "Enter" && !e.ctrlKey && !e.altKey && V.window === "edit" && newClipsFromSelection("key Enter")) { e.preventDefault(); return; }
+  // Enter: with clips selected, type their position; on an empty span, a new MIDI clip; else "go to".
+  if (e.key === "Enter" && !e.ctrlKey && !e.altKey && V.window === "edit" && !openMenu && !V.dialog) {
+    e.preventDefault();
+    if (S.edit.selectedClips.size || !newClipsFromSelection("key Enter")) positionBox();
+    return;
+  }
+  if ((e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.altKey && V.window === "edit" && deleteSelection(e.shiftKey, "key " + (e.shiftKey ? "Shift+" : "") + e.key)) { e.preventDefault(); return; }
   if (e.key === "Escape") {
     e.preventDefault();
     if (openMenu) closeMenus();

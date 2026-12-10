@@ -70,6 +70,22 @@ const Core = (() => {
     state.dirty = true;
   }
 
+  // Cut the clip that straddles `at` in two.
+  function splitAt(t, at) {
+    const c = t.clips.find((x) => x.start < at && x.start + x.length > at);
+    if (!c) return;
+    const r = structuredClone(c), cut = at - c.start;
+    r.id = Math.max(0, ...state.session.tracks.flatMap((x) => x.clips.map((k) => k.id))) + 1;
+    r.start = at; r.length = c.length - cut; c.length = cut;
+    if (r.offset !== undefined) r.offset += cut;
+    if (r.notes) {
+      const tk = Math.round(cut / samplesPerBeat() * 960);
+      r.notes = r.notes.filter((n) => n[1] >= tk).map((n) => [n[0], n[1] - tk, ...n.slice(2)]);
+      c.notes = c.notes.filter((n) => n[1] < tk);
+    }
+    t.clips.splice(t.clips.indexOf(c) + 1, 0, r);
+  }
+
   // ---- command handlers (ids follow SoundCraft's; see SC_COMMAND_IDS) ----
   const H = {
     "edit.mode": ({ mode }) => { state.edit.mode = cap(mode); return { mode: state.edit.mode }; },
@@ -118,6 +134,41 @@ const Core = (() => {
       }
       dest.forEach(([, , to]) => to.clips.sort((a, b) => a.start - b.start));
       return { clips: ids, by, track: dest[0][2].id };
+    },
+    // Demo only: drop clips at `at` and push what follows. `tracks` are further tracks (a group)
+    // to push by the same amount, so they stay in time.
+    "edit.insert_clips": (p = {}) => {
+      const items = (p.clips || []).map(findClip).filter(Boolean);
+      if (!items.length) return { ok: false, note: "no clips" };
+      const vis = state.session.tracks.filter((t) => !t.hidden), [t0] = items[0];
+      const shift = p.track !== undefined ? vis.indexOf(trackRefs({ tracks: [p.track] })[0]) - vis.indexOf(t0) : 0;
+      const dest = items.map(([t, c]) => [t, c, vis[vis.indexOf(t) + shift]]);
+      if (dest.some(([t, , to]) => !to || to.kind !== t.kind)) return { ok: false, note: "no track of the same kind there" };
+      const at = Math.max(0, Math.round(p.at)), from = Math.min(...items.map(([, c]) => c.start));
+      const len = Math.max(...items.map(([, c]) => c.start + c.length)) - from;
+      snapshot("Insert Clips");
+      for (const [t, c] of dest) t.clips.splice(t.clips.indexOf(c), 1);
+      const push = new Set([...dest.map(([, , to]) => to), ...(p.tracks ? trackRefs(p) : [])]);
+      for (const t of push) {
+        splitAt(t, at);
+        for (const c of t.clips) if (c.start >= at) c.start += len;
+      }
+      for (const [, c, to] of dest) { c.start += at - from; to.clips.push(c); to.clips.sort((a, b) => a.start - b.start); }
+      return { clips: p.clips, at, pushed: len };
+    },
+    // {ranges: [{track, start, end}], ripple?}: delete what is in each range; ripple closes the gap.
+    "edit.clear": (p = {}) => {
+      const ranges = (p.ranges || []).filter((r) => r.end > r.start);
+      if (!ranges.length) return { ok: false, note: "nothing selected" };
+      snapshot(p.ripple ? "Delete and Close Gap" : "Delete");
+      for (const r of [...ranges].sort((a, b) => b.start - a.start)) { // right to left: earlier ranges stay put
+        const [t] = trackRefs({ tracks: [r.track] });
+        splitAt(t, r.start); splitAt(t, r.end);
+        t.clips = t.clips.filter((c) => c.start < r.start || c.start >= r.end);
+        if (p.ripple) for (const c of t.clips) if (c.start >= r.end) c.start -= r.end - r.start;
+      }
+      state.edit.selectedClips = new Set();
+      return { ranges: ranges.length, ripple: !!p.ripple };
     },
     // {clip, start?, end?}: new edges in samples.
     "edit.trim_clip": (p = {}) => {
