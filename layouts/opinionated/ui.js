@@ -386,7 +386,7 @@ if (["Smart", "Selector", "Grabber", "Trim"].includes(S.edit.tool)) S.edit.tool 
 function laneDown(e, t, lane) {
   if (e.button !== 0 || S.edit.tool !== "Pointer") return;
   e.preventDefault();
-  V.trackFocus = false;
+  V.trackFocus = false; MX.focus = false;
   const j = jointAt(e, t, lane);
   if (j) return jointDown(e, t, lane, j);
   if (e.target.closest(".trim")) return trimDown(e, t, e.target.closest(".clip"), e.target.classList.contains("l"));
@@ -682,9 +682,9 @@ function renderBottom() {
   const title = { midi: "MIDI Editor", memory: "Memory Locations", history: "Undo History", files: "Files" }[V.bottom];
   let tools, content;
   if (V.bottom === "midi") {
-    const t = midiTrack(), c = t?.clips[0];
+    const [t, c] = midiClip() || [midiTrack(), null];
     const b = (label, id, p) => tbtn(label, id, p, false, "", id);
-    tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name} · ${c ? c.notes.length : 0} notes · 0 selected · Pencil: add · drag: move/select`),
+    tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click empty: add (none selected) · Shift-drag: select · double-click: delete`),
       b("Reverse Notes", "midi.reverse"), b("Invert Pitches", "midi.invert"), b("Double Length", "midi.double_length"), b("Halve Length", "midi.halve_length"),
       b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration")];
     content = h("canvas", { id: "roll" });
@@ -715,33 +715,192 @@ function renderBottom() {
   el.replaceChildren(h("div", { cls: "doctab" }, title), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
 }
+// ---- MIDI Editor without tools ----
+// Click on empty space adds a note when no note is selected (with a selection, the click
+// deselects); keep dragging right to draw its length. Drag a note to move it, its edges to
+// trim it, Alt-drag to copy; double-click deletes. Shift-drag (or any drag while notes are
+// selected) draws a selection box. Ctrl+C / Ctrl+V / Ctrl+D / Delete / Ctrl+A act on notes
+// after a click in the editor. Ctrl+wheel zooms time, Ctrl+Shift+wheel zooms pitch; drag the
+// piano keys up/down to zoom pitch. Drag across the velocity lane to paint; Shift: a ramp.
+const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null };
+const KB = 50, VEL_H = 70;
+const tx = (tick) => KB + (tick - MX.scroll) * MX.zx;
+const xt = (x) => (x - KB) / MX.zx + MX.scroll;
+const py = (p) => (MX.top - p) * MX.zy;
+const yp = (y) => Math.ceil(MX.top - y / MX.zy);
+const gridT = () => 3840 / +S.edit.grid.split("/")[1].split(" ")[0];
+const snapT = (t) => (S.edit.gridOn ? Math.round(t / gridT()) * gridT() : Math.round(t));
+const floorT = (t) => (S.edit.gridOn ? Math.floor(t / gridT()) * gridT() : Math.round(t));
+function midiClip() {
+  const all = S.session.tracks.flatMap((t) => t.clips.filter((c) => c.kind === "Midi").map((c) => [t, c]));
+  return all.find(([, c]) => S.edit.selectedClips.has(c.id)) || all.find(([t]) => t === midiTrack()) || null;
+}
+function follow(e, move, end) {
+  const x0 = e.clientX, y0 = e.clientY;
+  let moved = false;
+  const mv = (ev) => { if (!moved && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 3) return; moved = true; move(ev.clientX - x0, ev.clientY - y0, ev); };
+  const fin = (ok) => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); removeEventListener("keydown", key, true); end(ok, moved); };
+  const up = () => fin(true);
+  const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); fin(false); } };
+  addEventListener("mousemove", mv); addEventListener("mouseup", up); addEventListener("keydown", key, true);
+}
+// One command per gesture: the whole note list, sorted; the selection follows the notes.
+function commitNotes(c, notes, selFlags, label) {
+  const order = notes.map((_, i) => i).sort((a, b) => notes[a][1] - notes[b][1] || notes[a][0] - notes[b][0]);
+  MX.sel = new Set(order.map((i, k) => (selFlags[i] ? k : -1)).filter((k) => k >= 0));
+  MX.live = null;
+  d("midi.notes_set", { clip: c.id, notes: order.map((i) => notes[i]), label }, "midi editor");
+}
+function noteAt(notes, x, y) {
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const [p, st, len] = notes[i], ny = py(p);
+    if (y >= ny && y < ny + MX.zy && x >= tx(st) && x <= tx(st + len)) return i;
+  }
+  return -1;
+}
 function drawRoll() {
   const cv = $("#roll"), box = cv.parentElement;
   const W = box.clientWidth, H = box.clientHeight;
   cv.width = W; cv.height = H;
-  const g = cv.getContext("2d"), t = midiTrack(), c = t?.clips[0];
-  if (!c) return;
-  const velH = 70, kb = 50, rollH = H - velH, lo = 36, hi = 74, rowH = rollH / (hi - lo + 1);
-  const tickPx = (W - kb) / (960 * 4 * 8);
-  for (let p = lo; p <= hi; p++) {
-    const y = (hi - p) * rowH, black = [1, 3, 6, 8, 10].includes(p % 12);
-    g.fillStyle = black ? "#222" : "#2a2a2a"; g.fillRect(kb, y, W - kb, rowH);
-    g.fillStyle = black ? "#111" : "#eee"; g.fillRect(0, y + 0.5, kb - 2, rowH - 1);
-    if (p % 12 === 0) { g.fillStyle = "#111"; g.font = "9px sans-serif"; g.fillText(`C${p / 12 - 2}`, kb - 16, y + rowH - 1); }
+  const g = cv.getContext("2d"), pc = midiClip(), rollH = H - VEL_H;
+  cv.onmousedown = rollDown; cv.onwheel = rollWheel;
+  if (!pc) { g.fillStyle = "#888"; g.font = "13px sans-serif"; g.fillText("No MIDI clip selected. Click here to start one at the playhead.", 20, 30); return; }
+  const [t, c] = pc;
+  if (MX.clip !== c.id) { // a new clip: fit its pitch range in view
+    MX.clip = c.id; MX.sel = new Set(); MX.scroll = 0; MX.zx = 0;
+    const ps = c.notes.map((n) => n[0]), lo = Math.min(60, ...ps) - 2, hi = Math.max(72, ...ps) + 2;
+    MX.zy = Math.min(20, Math.max(5, rollH / (hi - lo + 1))); MX.top = hi;
   }
-  for (let q = 0; q <= 32; q++) { g.fillStyle = q % 4 ? "#333" : "#4a4a4a"; g.fillRect(kb + q * 960 * tickPx, 0, 1, rollH); }
-  const col = rgb(t.color.map((v) => Math.min(255, v + 30)));
-  g.fillStyle = "#1f1f1f"; g.fillRect(kb, rollH, W - kb, velH);
-  g.fillStyle = "#aaa"; g.font = "11px sans-serif"; g.fillText("Velocity", 4, rollH + velH / 2);
-  g.fillStyle = col;
-  for (const [p, st, len, vel] of c.notes) {
-    const x = kb + st * tickPx;
-    if (x > W) continue;
-    if (p >= lo && p <= hi) g.fillRect(x, (hi - p) * rowH + 2, Math.max(3, len * tickPx - 2), rowH - 4);
-    const vh = (vel / 127) * (velH - 8);
-    g.fillRect(x, rollH + velH - vh, 2, vh);
-    g.beginPath(); g.arc(x + 1, rollH + velH - vh, 2.5, 0, 7); g.fill();
+  if (!MX.zx) MX.zx = (W - KB) / (960 * 4 * 8);
+  const lenT = Math.round(c.length / Core.samplesPerBeat() * 960);
+  for (let p = yp(rollH); p <= MX.top; p++) {
+    const y = py(p), black = [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
+    g.fillStyle = black ? "#222" : "#2a2a2a"; g.fillRect(KB, y, W - KB, MX.zy);
+    g.fillStyle = black ? "#111" : "#eee"; g.fillRect(0, y + 0.5, KB - 2, MX.zy - 1);
+    if (p % 12 === 0 && MX.zy >= 8) { g.fillStyle = "#111"; g.font = "9px sans-serif"; g.fillText(`C${p / 12 - 2}`, KB - 18, y + MX.zy - 2); }
   }
+  const step = gridT() * Math.max(1, 2 ** Math.ceil(Math.log2(6 / (gridT() * MX.zx))));
+  for (let q = Math.floor(MX.scroll / step) * step; tx(q) < W; q += step) { if (tx(q) < KB) continue; g.fillStyle = q % 3840 ? "#333" : "#555"; g.fillRect(tx(q), 0, 1, rollH); }
+  g.fillStyle = "#0008"; g.fillRect(Math.max(KB, tx(lenT)), 0, W, rollH); // after the clip end
+  const notes = MX.live || c.notes, col = rgb(t.color.map((v) => Math.min(255, v + 30)));
+  g.fillStyle = "#1f1f1f"; g.fillRect(KB, rollH, W - KB, VEL_H);
+  g.fillStyle = "#aaa"; g.font = "11px sans-serif"; g.fillText("Velocity", 4, rollH + VEL_H / 2);
+  notes.forEach(([p, st, len, vel], i) => {
+    const x = tx(st), sel = MX.sel.has(i);
+    if (x > W || tx(st + len) < KB) return;
+    g.fillStyle = sel ? "#fff" : col;
+    if (py(p) + MX.zy > 0 && py(p) < rollH) g.fillRect(Math.max(KB, x), py(p) + 1, Math.max(3, tx(st + len) - Math.max(KB, x) - 1), MX.zy - 2);
+    const vh = (vel / 127) * (VEL_H - 8);
+    if (x >= KB) { g.fillRect(x, rollH + VEL_H - vh, 2, vh); g.beginPath(); g.arc(x + 1, rollH + VEL_H - vh, 2.5, 0, 7); g.fill(); }
+  });
+  if (MX.box) { const [a, b, x2, y2] = MX.box; g.strokeStyle = "#8cc4ff"; g.fillStyle = "#8cc4ff22"; g.fillRect(a, b, x2 - a, y2 - b); g.strokeRect(a + 0.5, b + 0.5, x2 - a, y2 - b); }
+}
+function rollDown(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  MX.focus = true; V.trackFocus = false;
+  const pc = midiClip();
+  if (!pc) return d("midi.new_clip", { at: S.transport.playhead }, "midi editor");
+  const [, c] = pc, cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, rollH = cv.height - VEL_H;
+  const notes = c.notes.map((n) => [...n]), redraw = () => drawRoll();
+  if (x < KB && y < rollH) { // piano keys: drag up/down zooms pitch around the start
+    const zy0 = MX.zy, p0 = MX.top - y / zy0;
+    return follow(e, (dx, dy) => { MX.zy = Math.min(40, Math.max(4, zy0 * Math.exp(-dy * 0.01))); MX.top = p0 + y / MX.zy; redraw(); }, () => {});
+  }
+  if (y >= rollH) return velPaint(e, c, notes, x, y, rollH);
+  const hit = noteAt(notes, x, y), dbl = e.detail === 2;
+  if (hit >= 0 && dbl) return commitNotes(c, notes.filter((_, i) => i !== hit), notes.filter((_, i) => i !== hit).map(() => false), "Delete Note");
+  if (hit >= 0) {
+    if (e.shiftKey) { MX.sel.has(hit) ? MX.sel.delete(hit) : MX.sel.add(hit); return redraw(); }
+    if (!MX.sel.has(hit)) MX.sel = new Set([hit]);
+    const [, st, len] = notes[hit], mode = tx(st + len) - x <= 5 && tx(st + len) - tx(st) > 10 ? "end" : x - tx(st) <= 5 && tx(st + len) - tx(st) > 10 ? "start" : "move";
+    const sel = [...MX.sel], copy = e.altKey && mode === "move", minLen = Math.max(15, gridT() / 4);
+    redraw();
+    return follow(e, (dx, dy) => {
+      const dt = dx / MX.zx, out = notes.map((n) => [...n]);
+      for (const i of sel) {
+        const n = out[i], [p0, s0, l0] = notes[i];
+        if (mode === "move") { n[1] = Math.max(0, s0 + snapT(dt)); n[0] = Math.min(127, Math.max(0, p0 - Math.round(dy / MX.zy))); }
+        else if (mode === "end") n[2] = Math.max(minLen, snapT(s0 + l0 + dt) - s0);
+        else { const end = s0 + l0; n[1] = Math.max(0, Math.min(end - minLen, snapT(s0 + dt))); n[2] = end - n[1]; }
+      }
+      MX.live = copy ? [...notes, ...sel.map((i) => out[i])] : out;
+      if (copy) MX.sel = new Set(sel.map((_, k) => notes.length + k));
+      redraw();
+    }, (ok, moved) => {
+      const live = MX.live; MX.live = null;
+      if (!ok || !moved) { if (!ok) MX.sel = new Set(sel); return redraw(); }
+      if (mode !== "move") MX.lastLen = live[hit][2];
+      commitNotes(c, live, live.map((_, i) => MX.sel.has(i)), copy ? "Copy Notes" : mode === "move" ? "Move Notes" : "Trim Notes");
+    });
+  }
+  if (e.shiftKey || MX.sel.size) { // selection box; a plain click deselects
+    const keep = e.shiftKey ? new Set(MX.sel) : new Set();
+    return follow(e, (dx, dy) => {
+      const a = Math.min(x, x + dx), b = Math.min(y, y + dy), x2 = Math.max(x, x + dx), y2 = Math.max(y, y + dy);
+      MX.box = [a, b, x2, y2];
+      MX.sel = new Set(keep);
+      notes.forEach(([p, st, len], i) => { if (tx(st + len) >= a && tx(st) <= x2 && py(p) + MX.zy >= b && py(p) <= y2) MX.sel.add(i); });
+      redraw();
+    }, (ok, moved) => { MX.box = null; if (!moved || !ok) MX.sel = keep; redraw(); });
+  }
+  // Nothing selected: add a note here; dragging right draws its length.
+  const st = Math.max(0, floorT(xt(x))), p = Math.min(127, Math.max(0, yp(y)));
+  MX.live = [...notes, [p, st, MX.lastLen, 100]];
+  redraw();
+  follow(e, (dx) => { const n = MX.live[MX.live.length - 1]; n[2] = Math.max(gridT(), snapT(xt(x + dx)) - st); redraw(); }, (ok, moved) => {
+    const live = MX.live; MX.live = null;
+    if (!ok) return redraw();
+    if (moved) MX.lastLen = live[live.length - 1][2];
+    commitNotes(c, live, live.map(() => false), "Add Note");
+  });
+}
+function velPaint(e, c, notes, x0, y0, rollH) {
+  const velAt = (y) => Math.min(127, Math.max(1, Math.round((rollH + VEL_H - 4 - y) / (VEL_H - 8) * 127)));
+  const only = MX.sel.size ? MX.sel : null, out = notes.map((n) => [...n]);
+  const paint = (x, y) => {
+    if (e.shiftKey) { // ramp from the press to here
+      const [a, b] = x < x0 ? [x, x0] : [x0, x];
+      out.forEach((n, i) => { const nx = tx(n[1]); if ((!only || only.has(i)) && nx >= a && nx <= b) n[3] = velAt(y0 + (y - y0) * (b === a ? 1 : (nx - x0) / (x - x0 || 1))); });
+    } else out.forEach((n, i) => { if ((!only || only.has(i)) && Math.abs(tx(n[1]) - x) <= 3) n[3] = velAt(y); });
+    MX.live = out; drawRoll();
+  };
+  paint(x0, y0);
+  let lastX = x0;
+  follow(e, (dx, dy) => {
+    const x = x0 + dx, y = y0 + dy;
+    if (!e.shiftKey) for (let k = Math.min(lastX, x); k <= Math.max(lastX, x); k += 2) paint(k, y); // no gaps when dragging fast
+    paint(x, y); lastX = x;
+  }, (ok) => { MX.live = null; if (!ok) return drawRoll(); commitNotes(c, out, out.map((_, i) => MX.sel.has(i)), "Change Velocity"); });
+}
+function rollWheel(e) {
+  e.preventDefault();
+  const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, k = Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002));
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey) { const p0 = MX.top - y / MX.zy; MX.zy = Math.min(40, Math.max(4, MX.zy / k)); MX.top = p0 + y / MX.zy; }
+  else if (e.ctrlKey || e.metaKey) { const t0 = xt(x); MX.zx = Math.min(2, Math.max(0.005, MX.zx / k)); MX.scroll = Math.max(0, t0 - (x - KB) / MX.zx); }
+  else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) MX.scroll = Math.max(0, MX.scroll + (e.deltaX || e.deltaY) / MX.zx);
+  else MX.top = Math.min(127, Math.max(10, MX.top - Math.sign(e.deltaY) * 2));
+  drawRoll();
+}
+// Note keys after a click in the editor.
+function rollKey(e) {
+  const pc = midiClip();
+  if (!MX.focus || V.bottom !== "midi" || !pc) return false;
+  const [, c] = pc, ctrl = e.ctrlKey || e.metaKey, notes = c.notes.map((n) => [...n]), sel = [...MX.sel].sort((a, b) => a - b);
+  const span = () => { const s = sel.map((i) => notes[i]); return [Math.min(...s.map((n) => n[1])), Math.max(...s.map((n) => n[1] + n[2]))]; };
+  if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const keep = notes.filter((_, i) => !MX.sel.has(i)); commitNotes(c, keep, keep.map(() => false), "Delete Notes"); }
+  else if (ctrl && e.key === "a") { MX.sel = new Set(notes.map((_, i) => i)); drawRoll(); }
+  else if (ctrl && e.key === "c" && sel.length) { const [a] = span(); MX.clipboard = sel.map((i) => [notes[i][0], notes[i][1] - a, notes[i][2], notes[i][3]]); }
+  else if (ctrl && (e.key === "v" || e.key === "d")) {
+    let add, at;
+    if (e.key === "d") { if (!sel.length) return true; const [a, b] = span(); add = sel.map((i) => [notes[i][0], notes[i][1] - a, notes[i][2], notes[i][3]]); at = b; }
+    else { if (!MX.clipboard) return true; add = MX.clipboard; const ph = Math.round((S.transport.playhead - c.start) / Core.samplesPerBeat() * 960); at = ph >= 0 && ph * Core.samplesPerBeat() / 960 < c.length ? floorT(ph) : 0; }
+    const all = [...notes, ...add.map((n) => [n[0], n[1] + at, n[2], n[3]])];
+    commitNotes(c, all, all.map((_, i) => i >= notes.length), e.key === "d" ? "Duplicate Notes" : "Paste Notes");
+  } else if (e.key === "Escape" && sel.length) { MX.sel = new Set(); drawRoll(); }
+  else return false;
+  e.preventDefault();
+  return true;
 }
 
 // ---------------- mix window ----------------
@@ -1066,6 +1225,7 @@ addEventListener("keydown", (e) => {
     return;
   }
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }
+  if (rollKey(e)) return;
   if (e.key === "Escape") {
     e.preventDefault();
     if (openMenu) closeMenus();
@@ -1087,3 +1247,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("resize", () => render());
 render();
+
+// Test hook: with #t in the address, the window title shows the last command and its
+// result, so a scripted check can read it (xdotool getwindowname) instead of a screenshot.
+if (location.hash === "#t") Core.onLog((en) => { document.title = `${en.id} ${JSON.stringify(en.params).slice(0, 80)} => ${JSON.stringify(en.result).slice(0, 120)}`; });

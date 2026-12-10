@@ -314,6 +314,17 @@ const Core = (() => {
         if (next) n[2] = next[1] - n[1];
       });
     }),
+    // {clip, notes, label?}: replace a clip's notes in one undo step. The clip grows to the
+    // next bar when a note ends after it.
+    "midi.notes_set": (p = {}) => {
+      const [, c] = findClip(p.clip) || [];
+      if (!c || c.kind !== "Midi") return { ok: false, note: "no MIDI clip" };
+      snapshot(p.label || "Edit Notes");
+      c.notes = p.notes.map((n) => [n[0], Math.max(0, Math.round(n[1])), Math.max(1, Math.round(n[2])), n[3]]).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+      const end = Math.max(0, ...c.notes.map((n) => n[1] + n[2])), spt = samplesPerBeat() / 960;
+      if (end * spt > c.length) c.length = Math.ceil(end / (960 * state.session.meter[0])) * 960 * state.session.meter[0] * spt;
+      return { clip: c.id, notes: c.notes.length, length: Math.round(c.length) };
+    },
     "midi.reverse": () => midiEdit("Reverse Notes", null, (notes, clip) => {
       const ticks = clip.length / samplesPerBeat() * 960;
       notes.forEach((n) => { n[1] = Math.max(0, Math.round(ticks - n[1] - n[2])); });
