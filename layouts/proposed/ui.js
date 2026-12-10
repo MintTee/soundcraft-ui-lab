@@ -182,19 +182,11 @@ function renderToolbar() {
 }
 
 // ---------------- left dock ----------------
+// Proposed: no Tracks and Groups panel. Track headers, folders and the
+// "hidden" dividers in the edit window do its work.
 function renderLeft() {
-  const el = $("#left");
-  if (!V.left) { el.replaceChildren(h("div", { cls: "collapse", onclick: () => d("demo.dock.toggle", { side: "left" }) }, "»")); return; }
-  el.replaceChildren(
-    h("div", { cls: "collapse", onclick: () => d("demo.dock.toggle", { side: "left" }) }, "«"),
-    h("div", {}, h("span", { cls: "dock-tab" }, "Tracks and Groups")),
-    h("h4", {}, "TRACKS", h("button", { cls: "tbtn", title: "New Tracks…", onclick: () => d("ui.new_tracks_dialog", {}, "tracks list") && stub("New Tracks", "ui.new_tracks_dialog") }, "+")),
-    h("div", { cls: "list" }, ...S.session.tracks.map((t) => h("div", {
-      cls: "list-row" + (S.edit.selectedTracks.has(t.id) ? " sel" : "") + (t.hidden ? " hidden-track" : ""),
-      onclick: () => d("edit.select", { tracks: [t.id] }, "tracks list"),
-    }, h("span", { cls: "dot" + (t.hidden ? " off" : ""), title: "Show/hide", onclick: (e) => { e.stopPropagation(); d("track.hide", { tracks: [t.id], hidden: !t.hidden }, "tracks list"); } }),
-      h("span", { cls: "chip", style: { background: rgb(t.color) } }), t.name))),
-    h("div", { cls: "groups" }, h("h4", {}, "GROUPS"), h("div", { cls: "list-row" }, "<ALL>")));
+  V.left = false;
+  $("#left").replaceChildren();
 }
 
 // ---------------- right dock (clip list) ----------------
@@ -253,7 +245,7 @@ function renderEdit() {
   const rulers = h("div", { cls: "rulers" },
     h("div", { cls: "ruler-labels" }, h("div", { cls: "views" }, h("span", { onclick: () => d("demo.stub", { title: "Ruler views menu" }, "rulers") }, "Views ▾"), h("span", {}, "Bars|Beats")),
       h("div", {}, "Min:Secs"), h("div", {}, "Tempo"), h("div", {}, "Meter"), h("div", {}, "Markers")), lanes);
-  const tracks = h("div", { cls: "tracks-scroll", id: "tracks-scroll" }, ...S.session.tracks.filter((t) => !t.hidden).map((t) => trackRow(t, grid)));
+  const tracks = h("div", { cls: "tracks-scroll", id: "tracks-scroll" }, ...trackRows(grid));
   const total = Core.sessionEnd() * 1.3;
   const thumb = h("div", { cls: "thumb", style: { left: 150 + (V.scrollX / total) * width + "px", width: Math.max(30, (xs(width) - V.scrollX) / total * width) + "px" } });
   el.replaceChildren(rulers, tracks, h("div", { cls: "hscroll" }, thumb));
@@ -478,6 +470,25 @@ function resizeDown(e, t) {
   const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
   addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
 }
+// Track rows, with a thin divider where hidden tracks sit; click it to show them again.
+function trackRows(grid) {
+  const out = [];
+  let hidden = [];
+  const flush = () => {
+    if (!hidden.length) return;
+    const ids = hidden.map((x) => x.id), names = hidden.map((x) => x.name).join(", ");
+    out.push(h("div", { cls: "hidden-row", title: "Show " + names, onclick: () => d("track.hide", { tracks: ids, hidden: false }, "hidden divider") },
+      h("span", {}, `▸ ${ids.length} hidden: ${names}`)));
+    hidden = [];
+  };
+  for (const t of S.session.tracks) {
+    if (t.hidden) { hidden.push(t); continue; }
+    flush();
+    out.push(trackRow(t, grid));
+  }
+  flush();
+  return out;
+}
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
   const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: (e) => { e.stopPropagation(); d(id, { tracks: [t.id] }, "track header"); } }, txt);
@@ -497,6 +508,7 @@ function trackRow(t, grid) {
       h("div", { cls: "namerow" },
         h("span", { cls: "fold", title: t.collapsed ? "Open the track" : "Fold the track to one row", onclick: () => d("track.collapse", { tracks: [t.id] }, "track header") }, t.collapsed ? "▸" : "▾"),
         h("div", { cls: "name", onclick: () => d("edit.select", { tracks: [t.id] }, "track header") }, t.name),
+        h("span", { cls: "hidebtn", title: "Hide the track (a divider keeps its place)", onclick: () => d("track.hide", { tracks: [t.id], hidden: true }, "track header") }, "hide"),
         t.collapsed ? headerButtons(t, true) : null),
       ht >= 40 ? headerButtons(t) : null,
       ht >= 64 ? h("div", { cls: "dd", onclick: (ev) => choose(ev, views, t.view, (v) => d("track.view", { tracks: [t.id], view: v }, "track header")) }, t.view) : null,
