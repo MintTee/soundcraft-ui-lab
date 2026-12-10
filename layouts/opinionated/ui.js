@@ -327,6 +327,26 @@ function rowAt(y) {
   const i = rows.findIndex((r) => y < r.getBoundingClientRect().bottom);
   return i < 0 ? rows.length - 1 : i;
 }
+// Auto-pan while a selection is dragged: within PAN_ZONE px of an edge, or beyond it,
+// the view scrolls, faster in proportion to how far in the pointer is.
+const PAN_ZONE = 32, PAN_GAIN = 12, PAN_MAX = 150; // px, px/s per px of depth, deepest px
+function autoPan(x0, y0, area, pan) {
+  let ev = null, frame = 0, last = 0;
+  // An edge only pulls once the pointer has moved towards it, so a drag that starts there is safe.
+  const depth = (p, from, lo, hi) => (p > hi - PAN_ZONE && p > from ? Math.min(PAN_MAX, p - hi + PAN_ZONE) : p < lo + PAN_ZONE && p < from ? -Math.min(PAN_MAX, lo + PAN_ZONE - p) : 0);
+  const step = (now) => {
+    // Panels can be wider than the frame: the edge that pulls is the one on screen.
+    const a = area(), app = $(".app").getBoundingClientRect(); a.right = Math.min(a.right, app.right); a.bottom = Math.min(a.bottom, app.bottom);
+    const dx = depth(ev.clientX, x0, a.left, a.right), dy = depth(ev.clientY, y0, a.top, a.bottom);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    frame = dx || dy ? requestAnimationFrame(step) : 0;
+    if (dx || dy) pan(dx * PAN_GAIN * dt, dy * PAN_GAIN * dt, ev);
+  };
+  return {
+    track(e) { ev = e; if (!frame) { last = performance.now(); frame = requestAnimationFrame(step); } },
+    stop() { cancelAnimationFrame(frame); frame = 0; },
+  };
+}
 // Drag a clip edge: trim it. Stops at the neighbouring clips; snaps to the grid.
 function trimDown(e, t, el, left) {
   const [, c] = Core.findClip(+el.dataset.clip), x0 = e.clientX;
@@ -427,15 +447,38 @@ function laneDown(e, t, lane) {
   const covered = movableAt(t, at0);
   const moving = e.target.closest(".cbar") ? (covered && covered.includes(clipId) ? covered : [clipId]) : covered;
   const before = { tracks: [...S.edit.selectedTracks], sel: { ...S.edit.selection }, clips: new Set(S.edit.selectedClips) };
-  const scroller = $("#tracks-scroll");
-  let moved = false, by = 0, shift = 0, ok = true;
-  const els = moving ? moving.map((id) => document.querySelector(`.clip[data-clip="${id}"]`)) : [];
+  let scroller = $("#tracks-scroll");
+  const view0 = [V.scrollX, scroller.scrollTop];
+  let moved = false, by = 0, shift = 0, ok = true, restY = 0;
+  let els = moving ? moving.map((id) => document.querySelector(`.clip[data-clip="${id}"]`)) : [];
   const first = moving ? Core.findClip(moving[0]) : null;
   dragging = true;
+  // The view while panning: redraw for time, then find the new elements.
+  const redrawAt = (x, y) => {
+    V.scrollY = y;
+    if (x !== V.scrollX) {
+      V.scrollX = x; render();
+      scroller = $("#tracks-scroll");
+      lane = scroller.querySelector(`.track[data-track="${t.id}"] .lane`);
+      if (moving) els = moving.map((id) => document.querySelector(`.clip[data-clip="${id}"]`));
+    }
+    scroller.scrollTop = y; V.scrollY = scroller.scrollTop;
+  };
+  const area = () => { const b = scroller.getBoundingClientRect(); return { left: lane.getBoundingClientRect().left, right: b.left + scroller.clientWidth, top: b.top, bottom: b.bottom }; };
+  const pan = autoPan(x0, y0, area, (dx, dy, ev) => {
+    const y = scroller.scrollTop + dy + restY, whole = Math.trunc(y); restY = y - whole; // keep slow speeds moving
+    redrawAt(Math.max(0, V.scrollX + dx * S.view.samplesPerPx), whole);
+    drag(ev);
+  });
   const move = (ev) => {
     if (!moved && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 3) return;
     moved = true;
-    const at = laneAt(ev, lane), row = rowAt(ev.clientY);
+    pan.track(ev); drag(ev);
+  };
+  const drag = (ev) => {
+    // Past an edge, the drag follows what is visible there.
+    const a = area(), p = { clientX: Math.min(a.right, Math.max(a.left, ev.clientX)), clientY: Math.min(a.bottom - 1, Math.max(a.top, ev.clientY)) };
+    const at = laneAt(p, lane), row = rowAt(p.clientY);
     if (moving) {
       scroller.classList.add("moving");
       by = Math.max(snap(first[1].start + at - at0) - first[1].start, -Math.min(...moving.map((id) => Core.findClip(id)[1].start)));
@@ -454,10 +497,12 @@ function laneDown(e, t, lane) {
   const end = (commit) => {
     removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true);
     dragging = false;
+    pan.stop();
     scroller.classList.remove("moving");
     els.forEach((el) => { el.style.transform = ""; el.classList.remove("bad"); });
     if (!commit) {
       S.edit.selectedTracks = new Set(before.tracks); S.edit.selection = before.sel; S.edit.selectedClips = before.clips;
+      V.scrollX = view0[0]; V.scrollY = view0[1];
       return render();
     }
     if (!moved) {
@@ -1360,7 +1405,10 @@ function rollDown(e) {
     const [, st, len] = notes[hit], mode = tx(st + len) - x <= 5 && tx(st + len) - tx(st) > 10 ? "end" : x - tx(st) <= 5 && tx(st + len) - tx(st) > 10 ? "start" : "move";
     const sel = [...MX.sel], copy = e.altKey && e.shiftKey && mode === "move", minLen = Math.max(15, gridT() / 4);
     redraw();
-    return follow(e, (dx, dy) => {
+    const view0 = [MX.scroll, MX.top];
+    const drag = (ev) => {
+      // Distances include what has scrolled past since the drag began.
+      const dx = ev.clientX - e.clientX + (MX.scroll - view0[0]) * MX.zx, dy = ev.clientY - e.clientY + (view0[1] - MX.top) * MX.zy;
       const dt = dx / MX.zx, out = notes.map((n) => [...n]);
       for (const i of sel) {
         const n = out[i], [p0, s0, l0] = notes[i];
@@ -1371,9 +1419,12 @@ function rollDown(e) {
       MX.live = copy ? [...notes, ...sel.map((i) => out[i])] : out;
       if (copy) MX.sel = new Set(sel.map((_, k) => notes.length + k));
       redraw();
-    }, (ok, moved) => {
+    };
+    const pan = rollPan(e, cv, drag);
+    return follow(e, (dx, dy, ev) => { pan.track(ev); drag(ev); }, (ok, moved) => {
+      pan.stop();
       const live = MX.live; MX.live = null;
-      if (!ok) { MX.sel = new Set(sel); return redraw(); }
+      if (!ok) { [MX.scroll, MX.top] = view0; MX.sel = new Set(sel); return redraw(); }
       if (!moved) return rollLocate(c, x);
       if (mode !== "move") MX.lastLen = live[hit][2];
       commitNotes(c, live, live.map((_, i) => MX.sel.has(i)), copy ? "Copy Notes" : mode === "move" ? "Move Notes" : "Trim Notes");
@@ -1381,13 +1432,18 @@ function rollDown(e) {
   }
   if (!dbl) { // drag: selection box; click: deselect and put the playhead there
     const keep = e.shiftKey ? new Set(MX.sel) : new Set();
-    return follow(e, (dx, dy) => {
-      const a = Math.min(x, x + dx), b = Math.min(y, y + dy), x2 = Math.max(x, x + dx), y2 = Math.max(y, y + dy);
+    const view0 = [MX.scroll, MX.top], t0 = xt(x), p0 = MX.top - (y - RUL) / MX.zy; // the corner stays on the music
+    const drag = (ev) => {
+      const sx0 = tx(t0), sy0 = RUL + (MX.top - p0) * MX.zy;
+      const cx = Math.min(cv.width, Math.max(KB, ev.clientX - r.left)), cy = Math.min(rollH, Math.max(RUL, ev.clientY - r.top));
+      const a = Math.min(sx0, cx), b = Math.min(sy0, cy), x2 = Math.max(sx0, cx), y2 = Math.max(sy0, cy);
       MX.box = [a, b, x2, y2];
       MX.sel = new Set(keep);
       notes.forEach(([p, st, len], i) => { if (tx(st + len) >= a && tx(st) <= x2 && py(p) + MX.zy >= b && py(p) <= y2) MX.sel.add(i); });
       redraw();
-    }, (ok, moved) => { MX.box = null; if (!moved || !ok) MX.sel = keep; if (ok && !moved && !e.shiftKey) return rollLocate(c, x); redraw(); });
+    };
+    const pan = rollPan(e, cv, drag);
+    return follow(e, (dx, dy, ev) => { pan.track(ev); drag(ev); }, (ok, moved) => { pan.stop(); if (!ok) [MX.scroll, MX.top] = view0; MX.box = null; if (!moved || !ok) MX.sel = keep; if (ok && !moved && !e.shiftKey) return rollLocate(c, x); redraw(); });
   }
   // Double-click: add a note here; keep dragging right to draw its length.
   const st = Math.max(0, floorT(xt(x))), p = Math.min(127, Math.max(0, yp(y)));
@@ -1398,6 +1454,14 @@ function rollDown(e) {
     if (!ok) return redraw();
     if (moved) MX.lastLen = live[live.length - 1][2];
     commitNotes(c, live, live.map(() => false), "Add Note");
+  });
+}
+function rollPan(e, cv, drag) {
+  const area = () => { const b = cv.getBoundingClientRect(); return { left: b.left + KB, right: b.right, top: b.top + RUL, bottom: b.bottom - laneH() }; };
+  return autoPan(e.clientX, e.clientY, area, (dx, dy, ev) => {
+    MX.scroll = Math.max(0, MX.scroll + dx / MX.zx);
+    MX.top = Math.min(127, Math.max(10, MX.top - dy / MX.zy));
+    drag(ev);
   });
 }
 // ---- Playhead and sound in the MIDI Editor ----
