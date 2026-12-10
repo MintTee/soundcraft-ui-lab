@@ -2,8 +2,8 @@
 // Shown in the "Changes from baseline" window (Ctrl+Shift+D). Add an entry
 // with every feature or UI change; newest last.
 window.SC_CHANGES = [
-  { area: "Tools", title: "One Edit tool",
-    detail: "Replaces Smart, Selector, Grabber and Trim. F6 picks it. Scrubber and Pencil stay; the Zoom tool is gone (see Zoom)." },
+  { area: "Tools", title: "No tool picker",
+    detail: "No tools at all: Smart, Selector, Grabber, Trim, Zoom, Scrubber and Pencil are gone, with their buttons and keys. Each surface knows what a click means (see Zoom, MIDI, Curves, Scrub)." },
   { area: "Selection", title: "One selection for time and clips",
     detail: "A selected clip is its time range on its track, drawn above the clips. Click a clip: select it. Click inside the selection or on empty space: insertion point. Drag empty space: time selection, across tracks." },
   { area: "Clips", title: "Move clips",
@@ -32,4 +32,6 @@ window.SC_CHANGES = [
     detail: "With a time selection on instrument tracks: Enter, right-click > New MIDI Clip from Selection, or Ctrl+K 'New MIDI Clip' makes a clip of exactly that range (one bar at the insertion point without a range). Double-click empty space on an instrument track: a one-bar clip there. The empty MIDI Editor offers one at the playhead. Clips grow to the next bar when a note ends after them. The new clip is selected and opens in the MIDI Editor." },
   { area: "Curves", title: "Gain and automation curves without a tool",
     detail: "Each audio clip shows a thin gain line; within 4 px of it the pointer edits it (it turns gold), elsewhere the clip gestures apply. 'A' on a track header opens Volume and Pan lanes under it. On any curve: click the line to add a point, drag a point, drag a segment up/down, drag the middle handle to bend the segment (3-point spline curves), double-click or Alt-click a point to delete. In a lane, a drag on empty space draws freehand. One undo step per gesture. Gain vs automation: to be discussed." },
+  { area: "Scrub", title: "Scrub without the Scrubber",
+    detail: "Alt-drag on the rulers or on a track's empty space scrubs (the playhead follows the pointer). Dragging the playhead arrow scrubs when the toolbar toggle reads 'Scrub on drag'; set to 'Scrub with Alt', a plain drag only moves the playhead." },
 ];

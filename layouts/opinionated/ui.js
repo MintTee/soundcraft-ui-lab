@@ -19,7 +19,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
+const V = { scrubDrag: true, window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };
@@ -46,6 +46,7 @@ Core.registerUi({
   "ui.dock.reset": () => { V.left = V.right = true; V.bottom = "midi"; return {}; },
   "demo.dock.toggle": ({ side }) => { V[side] = !V[side]; return { [side]: V[side] }; },
   "demo.clip_filter": ({ text }) => { V.filter = text; return { text }; },
+  "demo.scrub_toggle": () => { V.scrubDrag = !V.scrubDrag; return { scrub_on_drag: V.scrubDrag }; },
   "demo.debug.toggle": () => { V.debug = !V.debug; return { open: V.debug }; },
   "demo.changes.toggle": () => { V.changes = !V.changes; return { open: V.changes }; },
   "demo.plugin_window": ({ track, slot, plugin }) => (plugin ? float("plugin", `${track} · ${plugin}`) : stub(`Insert ${"ABCDE"[slot]} on ${track}: plug-in menu`, "demo.plugin_window")),
@@ -155,7 +156,8 @@ function renderToolbar() {
   $("#toolbar").replaceChildren(
     h("div", { cls: "tgroup" }, h("div", { cls: "mode-grid" }, mode("Shuffle"), mode("Spot"), mode("Slip"), mode("Grid"))),
     h("div", { cls: "tgroup col" },
-      h("div", { cls: "row" }, tool("pointer", "Edit: select, move and trim"), tool("scrubber", "Scrubber"), tool("pencil", "Pencil")),
+      h("div", { cls: "row" }, h("button", { cls: "pill scrub-pill" + (V.scrubDrag ? "" : " off"), title: "On: dragging the playhead scrubs. Off: hold Alt to scrub. Alt-drag on the rulers or tracks always scrubs.",
+        onclick: () => d("demo.scrub_toggle", {}, "toolbar") }, V.scrubDrag ? "Scrub on drag" : "Scrub with Alt")),
       h("div", { cls: "row" },
         tbtn("⇥", "options.tab_to_transient", {}, false, "small"), tbtn("⛓", "options.link_timeline_edit", {}, true, "small"),
         tbtn("≡", "options.link_track_edit", {}, false, "small"), tbtn("♪", "options.mirrored_midi", {}, false, "small"),
@@ -336,7 +338,6 @@ function trimDown(e, t, el, left) {
 }
 // Two touching clips: the pointer within 3 px of their shared edge picks both ("][").
 function jointAt(e, t, lane) {
-  if (S.edit.tool !== "Pointer") return null;
   const px = e.clientX - lane.getBoundingClientRect().left;
   for (let i = 1; i < t.clips.length; i++) {
     const l = t.clips[i - 1], r = t.clips[i];
@@ -383,9 +384,10 @@ function drawSelection() {
   document.querySelectorAll("#tracks-scroll .clip").forEach((el) => el.classList.toggle("sel", S.edit.selectedClips.has(+el.dataset.clip)));
 }
 // Today's tools that the Edit pointer replaces.
-if (["Smart", "Selector", "Grabber", "Trim"].includes(S.edit.tool)) S.edit.tool = "Pointer";
+S.edit.tool = "Pointer"; // the only tool left: no tool buttons, the gestures do the rest
 function laneDown(e, t, lane) {
-  if (e.button !== 0 || S.edit.tool !== "Pointer") return;
+  if (e.button !== 0) return;
+  if (e.altKey && !e.target.closest(".clip")) return scrub(e, "Alt-drag on a track");
   e.preventDefault();
   V.trackFocus = false; MX.focus = false;
   const j = jointAt(e, t, lane);
@@ -558,8 +560,24 @@ function zoomAround(clientX, factor, src) {
   d("view.zoom_to", { samples_per_px: Math.round(spp) }, src);
 }
 // Drag on the rulers: up/down zooms around where the drag started, sideways scrolls.
+// Scrub: the playhead follows the pointer (the real app plays the audio under it). Alt-drag on
+// the rulers or the tracks always scrubs; dragging the playhead scrubs when "Scrub on drag" is
+// on, otherwise it only moves the playhead.
+function scrub(e, src) {
+  e.preventDefault(); e.stopPropagation();
+  const lane = $(".ruler-lanes"), at = (ev) => Math.max(0, Math.round(xs(ev.clientX - lane.getBoundingClientRect().left)));
+  const arrow = $("#ph-arrow"), live = src !== "playhead drag" || V.scrubDrag || e.altKey;
+  arrow?.classList.add(live ? "scrubbing" : "moving");
+  S.transport.playhead = at(e); tick();
+  follow(e, (dx, dy, ev) => { S.transport.playhead = at(ev); tick(); }, () => {
+    V.rulerDragged = true; setTimeout(() => { V.rulerDragged = false; }, 0);
+    d("transport.locate", { at: S.transport.playhead }, live ? "scrub (" + src + ")" : src);
+  });
+}
 function rulerDown(e) {
   if (e.button !== 0 || e.target.closest(".marker")) return;
+  if (e.target.id === "ph-arrow") return scrub(e, "playhead drag");
+  if (e.altKey) return scrub(e, "Alt-drag on rulers");
   const x0 = e.clientX, y0 = e.clientY;
   let lastX = x0, lastY = y0;
   V.rulerDragged = false;
@@ -1363,7 +1381,7 @@ $("#debug-head").onmousedown = (e) => {
 const KEYS = {
   " ": ["transport.toggle"], Home: ["transport.rtz"], End: ["transport.go_to_end"],
   F1: ["edit.mode", { mode: "shuffle" }], F2: ["edit.mode", { mode: "slip" }], F3: ["edit.mode", { mode: "spot" }], F4: ["edit.mode", { mode: "grid" }],
-  F6: ["edit.tool", { tool: "pointer" }], F9: ["edit.tool", { tool: "scrubber" }],
+
   "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"], "C-0": ["view.zoom_fit"],
   "C-d": ["demo.debug.toggle"], "C-S-D": ["demo.changes.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
 };

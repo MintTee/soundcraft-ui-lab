@@ -192,6 +192,10 @@ button { font: inherit; color: inherit; }
 .auto-lane .curve path { stroke: #7fd0ff; stroke-width: 1.5; } .auto-lane .curve .pt { fill: #7fd0ff; } .auto-lane .curve .bend { stroke: #7fd0ff; opacity: 0.7; }
 .track-head .autobtn { flex: none; font-size: 9px; font-weight: 700; width: 13px; text-align: center; border: 1px solid #555; border-radius: 2px; color: var(--text-dim); cursor: pointer; }
 .track-head .autobtn.on { background: #3d7fd0; border-color: #3d7fd0; color: #fff; }
+/* Scrub. */
+.ph-arrow { cursor: ew-resize; pointer-events: auto; z-index: 3; }
+.ph-arrow.scrubbing { background: #ffd27f; }
+.scrub-pill { font-size: 10px; white-space: nowrap; }
 /* Files tab. */
 .ptable.files tr[draggable] { cursor: grab; }
 .ptable.files td.unused { color: #e0b050; }
