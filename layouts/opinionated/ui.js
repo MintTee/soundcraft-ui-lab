@@ -890,7 +890,7 @@ function trackRows(grid) {
     if (t.hidden) { hidden.push(t); continue; }
     flush();
     out.push(trackRow(t, grid));
-    if (t.lanesOpen && t.kind !== "Folder") out.push(...autoRows(t, grid));
+    if (t.lanesOpen) out.push(...autoRows(t, grid));
   }
   flush();
   return out;
@@ -1251,16 +1251,27 @@ function rulerDown(e) {
   const up = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", up); document.body.style.cursor = ""; setTimeout(() => { V.rulerDragged = false; }, 0); };
   addEventListener("mousemove", move); addEventListener("mouseup", up);
 }
+// Solo: a click plays this track (or group) alone; Shift-click adds it to, or takes it out
+// of, the soloed ones.
+const soloClick = (e, ids, src) => d("mix.solo", { tracks: ids, exclusive: !e.shiftKey }, src);
+const autoButton = (t) => h("span", { cls: "hb auto" + (t.lanesOpen ? " on" : "") + (writes(t) ? " armed" : ""),
+  title: writes(t) ? `Automation is in ${t.mixer.automation.toLowerCase()}: fader moves are recorded` : "Show or hide the automation lane",
+  onclick: (e) => { e.stopPropagation(); d("track.automation_lanes", { tracks: [t.id] }, "track header"); } }, "Auto");
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
-  // A folder's Mix link: its Solo and Mute act on all its tracks.
-  const f = t.kind === "Folder" ? t : folderOf(t);
-  const ids = f && f.link.mix && !(t.kind === "Folder" && !members(f).length) ? members(f).map((x) => x.id) : [t.id];
-  const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: (e) => { e.stopPropagation(); d(id, { tracks: ids }, "track header"); } }, txt);
+  // A folder's Solo and Mute act on all its tracks; with its Mix link, so do a member's.
+  const f = k === "Folder" ? t : folderOf(t), ms = f ? members(f) : [];
+  const group = ms.length && (k === "Folder" || f.link.mix);
+  const ids = k === "Folder" ? [t.id, ...ms.map((x) => x.id)] : group ? ms.map((x) => x.id) : [t.id];
+  const lit = (key) => (group ? ms.every((x) => x.mixer[key]) : m[key]);
+  const hb = (cls, txt, id, on, title = id, click = () => d(id, { tracks: ids }, "track header")) =>
+    h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title, onclick: (e) => { e.stopPropagation(); click(e); } }, txt);
+  const solo = hb("solo", "S", "mix.solo", lit("solo"), "Solo: this one alone. Shift-click: add to the soloed ones", (e) => soloClick(e, ids, "track header"));
+  const mute = hb("mute", "M", "mix.mute", lit("mute"), "Mute");
+  if (mini) return h("div", { cls: "btns mini" }, solo, mute, autoButton(t));
   const canRec = k === "Audio" || k === "Instrument";
-  if (mini) return h("div", { cls: "btns mini" }, hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute));
   return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }), canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span", { cls: "hb blank" }),
-    hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute));
+    solo, mute, autoButton(t));
 }
 // "Off" is not a mode here: it is the bypass toggle on the automation lane.
 const AUTO = ["Read", "Touch", "Latch", "Write"];
@@ -1287,7 +1298,6 @@ function trackRow(t, grid) {
       h("div", { cls: "namerow" },
         h("div", { cls: "name", title: "Click: select. Ctrl: add or remove. Shift: range. Then Ctrl+A: all tracks", onclick: (e) => trackClick(e, t) }, t.name),
         t.frozen ? h("span", { cls: "frozen-mark", title: "Frozen. Right-click: unfreeze" }, "❄") : null,
-        h("span", { cls: "autobtn" + (t.lanesOpen ? " on" : "") + (writes(t) ? " armed" : ""), title: writes(t) ? `Automation is in ${t.mixer.automation.toLowerCase()}: fader moves are recorded` : "Show or hide the automation lane", onclick: () => d("track.automation_lanes", { tracks: [t.id] }, "track header") }, "A"),
         ht < SMALL ? headerButtons(t, true) : null),
       ht >= MEDIUM ? headerButtons(t) : ht >= SMALL ? headerButtons(t, true) : null));
   head.append(h("div", { cls: "hmeter", "data-track": t.id, title: `Level, ${meterMode()[1]} (fake)` }, h("i")));
@@ -2085,7 +2095,7 @@ function drag(e, fn) {
 }
 function strip(t) {
   const m = t.mixer, k = t.kind;
-  const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: () => d(id, { tracks: [t.id] }, "mix strip") }, txt);
+  const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: (e) => (id === "mix.solo" ? soloClick(e, [t.id], "mix strip") : d(id, { tracks: [t.id] }, "mix strip")) }, txt);
   const fader = h("div", { cls: "fader", title: "Drag: mix.volume" }, h("div", { cls: "track-slot" }),
     h("div", { cls: "scale" }, ...[12, 6, 0, -5, -10, -15, -20, -30, -40, -60].map((db) => h("span", { style: { top: dbToPos(db) * 100 + "%" } }, String(Math.abs(db))))),
     h("div", { cls: "cap", style: { top: dbToPos(m.volume) * 100 + "%" } }));

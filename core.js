@@ -364,7 +364,17 @@ const Core = (() => {
     "options.countoff": ({ value } = {}) => { state.transport.countoff = value ?? !state.transport.countoff; return { value: state.transport.countoff }; },
 
     "mix.mute": (p) => flag(p, "mute", "Mute"),
-    "mix.solo": (p) => flag(p, "solo", "Solo"),
+    // exclusive (demo extension): solo these alone; again on the only soloed ones: clear.
+    "mix.solo": (p) => {
+      if (!p.exclusive) return flag(p, "solo", "Solo");
+      const ts = trackRefs(p), all = state.session.tracks;
+      if (!ts.length) return { ok: false, note: "no track" };
+      snapshot("Solo");
+      const real = ts.filter((t) => t.kind !== "Folder");
+      const value = !(real.length ? real : ts).every((t) => t.mixer.solo) || all.some((t) => t.mixer.solo && !ts.includes(t));
+      all.forEach((t) => { t.mixer.solo = value && ts.includes(t); });
+      return { tracks: ts.map((t) => t.name), value };
+    },
     "mix.record_arm": (p) => flag(p, "arm", "Record Enable", false),
     "mix.input_monitor": (p) => flag(p, "inputMon", "Input Monitoring", false),
     "mix.volume": (p) => {
