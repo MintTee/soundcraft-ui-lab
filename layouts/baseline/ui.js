@@ -322,20 +322,27 @@ function trackRow(t, grid) {
     e.preventDefault();
     const x0 = e.clientX, a0 = Math.round(xs(x0 - lane.getBoundingClientRect().left)), view0 = [V.scrollX, $("#tracks-scroll").scrollTop];
     const before = { tracks: S.edit.selectedTracks, sel: S.edit.selection };
-    let moved = false, end = a0;
+    let moved = false, end = a0, ids = [t.id];
+    // Every track between the one the drag began on and the one under the pointer.
+    const span = (y) => {
+      const vis = S.session.tracks.filter((x) => !x.hidden), rows = [...document.querySelectorAll("#tracks-scroll .track")];
+      const i = rows.findIndex((r) => y < r.getBoundingClientRect().bottom), to = i < 0 ? rows.length - 1 : i, from = vis.findIndex((x) => x.id === t.id);
+      return vis.slice(Math.min(from, to), Math.max(from, to) + 1).map((x) => x.id);
+    };
     const drag = (ev) => {
       const a = pan.area(), x = Math.min(a.right, Math.max(a.left, ev.clientX)); // past an edge, the selection ends there
       end = Math.max(0, Math.round(xs(x - a.left)));
-      S.edit.selectedTracks = new Set([t.id]); S.edit.selection = { start: Math.min(a0, end), end: Math.max(a0, end) };
+      ids = span(Math.min(a.bottom - 1, Math.max(a.top, ev.clientY)));
+      S.edit.selectedTracks = new Set(ids); S.edit.selection = { start: Math.min(a0, end), end: Math.max(a0, end) };
       render();
     };
     const pan = editPan(x0, e.clientY, drag);
-    const move = (ev) => { if (!moved && Math.abs(ev.clientX - x0) < 3) return; moved = true; pan.track(ev); drag(ev); };
+    const move = (ev) => { if (!moved && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - e.clientY) < 3) return; moved = true; pan.track(ev); drag(ev); };
     const finish = (commit) => {
       removeEventListener("mousemove", move); removeEventListener("mouseup", up); removeEventListener("keydown", key, true);
       pan.stop();
       if (!commit) { S.edit.selectedTracks = before.tracks; S.edit.selection = before.sel; V.scrollX = view0[0]; V.scrollY = view0[1]; return render(); }
-      d("edit.select", { tracks: [t.id], clips: [], start: moved ? Math.min(a0, end) : a0, end: moved ? Math.max(a0, end) : a0 }, "timeline");
+      d("edit.select", { tracks: ids, clips: [], start: moved ? Math.min(a0, end) : a0, end: moved ? Math.max(a0, end) : a0 }, "timeline");
     };
     const up = () => finish(true);
     const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); finish(false); } };
