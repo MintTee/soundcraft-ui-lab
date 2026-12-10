@@ -93,7 +93,7 @@ button { font: inherit; color: inherit; }
 
 /* ---- main area ---- */
 .main { display: grid; grid-template-columns: var(--left-w) 1fr var(--right-w); min-height: 0; }
-/* Proposed: the Tracks and Groups panel is gone (no left dock). */
+/* Opinionated: the Tracks and Groups panel is gone (no left dock). */
 #left { width: 0; min-width: 0; border: 0; padding: 0; overflow: hidden; }
 .main.left-closed { grid-template-columns: 0 1fr var(--right-w); }
 .main.right-closed { grid-template-columns: var(--left-w) 1fr 14px; }
@@ -147,6 +147,14 @@ button { font: inherit; color: inherit; }
 .track-head .fold:hover { color: #fff; }
 .track-head .hidebtn { display: none; flex: none; font-size: 9px; color: var(--text-dim); border: 1px solid #555; border-radius: 2px; padding: 0 2px; cursor: pointer; }
 .track-head:hover .hidebtn { display: block; } .track-head .hidebtn:hover { color: #fff; }
+/* Demo window: changes from the baseline. */
+.changes { position: fixed; left: 12px; bottom: 30px; width: 320px; max-height: 38vh; background: #101418ee; border: 1px solid #c9a227; border-radius: 6px; z-index: 90; display: flex; flex-direction: column; font-size: 11px; }
+.changes .ch-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid #333; color: #e0c060; }
+.changes .ch-head button { background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 13px; }
+.changes .ch-list { overflow-y: auto; padding: 4px 8px 8px; }
+.changes .ch-item { padding: 4px 0; border-bottom: 1px solid #222; line-height: 1.4; }
+.changes .ch-area { display: inline-block; min-width: 60px; margin-right: 6px; font-size: 9px; text-transform: uppercase; color: #8cc4ff; }
+.changes .ch-detail { color: var(--text-dim); }
 /* Folders are groups. */
 .folder-head { background: #323a44; }
 .folder-head .name { text-align: left; }

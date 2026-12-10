@@ -4,5 +4,5 @@
 // Add a layout with: tools/new-layout.sh <new-id> "<name>" [<copy-from-id>]
 window.SC_LAYOUTS = [
   { id: "baseline", name: "Baseline (today's UI)" },
-  { id: "proposed", name: "Proposed SoundCraft default" },
+  { id: "opinionated", name: "SoundCraft Opinionated" },
 ];

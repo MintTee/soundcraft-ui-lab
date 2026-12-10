@@ -19,7 +19,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, scrollX: 0 };
+const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };
@@ -46,6 +46,7 @@ Core.registerUi({
   "demo.dock.toggle": ({ side }) => { V[side] = !V[side]; return { [side]: V[side] }; },
   "demo.clip_filter": ({ text }) => { V.filter = text; return { text }; },
   "demo.debug.toggle": () => { V.debug = !V.debug; return { open: V.debug }; },
+  "demo.changes.toggle": () => { V.changes = !V.changes; return { open: V.changes }; },
   "demo.plugin_window": ({ track, slot, plugin }) => (plugin ? float("plugin", `${track} · ${plugin}`) : stub(`Insert ${"ABCDE"[slot]} on ${track}: plug-in menu`, "demo.plugin_window")),
   "demo.stub": ({ title }) => stub(title, "demo.stub"),
 });
@@ -182,7 +183,7 @@ function renderToolbar() {
 }
 
 // ---------------- left dock ----------------
-// Proposed: no Tracks and Groups panel. Track headers, folders and the
+// Opinionated: no Tracks and Groups panel. Track headers, folders and the
 // "hidden" dividers in the edit window do its work.
 function renderLeft() {
   V.left = false;
@@ -259,7 +260,7 @@ function renderEdit() {
   drawSelection();
 }
 
-// ---- Proposed default: one selection for time and clips ----
+// ---- Opinionated: one selection for time and clips ----
 // Selecting a clip selects its time range on its track. Drag empty space or an
 // unselected area: new time selection, across tracks. Drag inside a selection that
 // holds only whole clips: move them. Drag a clip's name bar: move that clip at once.
@@ -800,11 +801,24 @@ function renderFloats() {
 }
 function closeDialog() { V.dialog = null; d("demo.dialog.close", {}, "dialog"); }
 Core.registerUi({ "demo.dialog.close": () => ({}) });
+// Demo window: what this layout changes from the baseline (changes.js).
+function renderChanges() {
+  let el = $("#changes");
+  if (!V.changes) { el?.remove(); return; }
+  if (!el) { el = h("div", { cls: "changes", id: "changes" }); document.body.append(el); }
+  const list = window.SC_CHANGES || [];
+  el.replaceChildren(
+    h("div", { cls: "ch-head" }, h("b", {}, `Changes from baseline · ${list.length}`), h("span", { style: { flex: 1 } }),
+      h("button", { onclick: () => d("demo.changes.toggle", {}, "changes box") }, "×")),
+    h("div", { cls: "ch-list" }, ...list.map((c) => h("div", { cls: "ch-item" },
+      h("span", { cls: "ch-area" }, c.area), h("b", {}, c.title), h("div", { cls: "ch-detail" }, c.detail)))));
+}
 function renderTabs() {
   const tabs = [["midi", "MIDI EDITOR", "window.midi_editor"], ["memory", "MEMORY LOCATIONS", "window.memory_locations"], ["history", "UNDO HISTORY", "window.undo_history"]];
   $("#tabs").replaceChildren(...tabs.map(([k, l, id]) => h("span", { cls: "tab" + (V.bottom === k && V.window === "edit" ? " on" : ""), onclick: () => d(id, {}, "dock tabs") }, l)));
   $("#status").replaceChildren(`${S.session.name} · ${S.session.sampleRate} Hz · 24-bit · ${S.session.tracks.length} tracks · UI demo, no audio`,
-    h("span", { cls: "spacer" }), h("span", { cls: "dbg-toggle", onclick: () => d("demo.debug.toggle", {}, "status bar") }, "Debug (Ctrl+D)"));
+    h("span", { cls: "spacer" }), h("span", { cls: "dbg-toggle", onclick: () => d("demo.changes.toggle", {}, "status bar") }, `Changes (${(window.SC_CHANGES || []).length}) (Ctrl+Shift+D)`),
+    h("span", { cls: "dbg-toggle", onclick: () => d("demo.debug.toggle", {}, "status bar") }, "Debug (Ctrl+D)"));
 }
 
 // ---------------- render loop ----------------
@@ -814,6 +828,7 @@ function render() {
   if (V.window === "edit") renderEdit(); else renderMix();
   renderBottom(); renderTabs(); renderFloats();
   $("#debug").classList.toggle("closed", !V.debug);
+  renderChanges();
 }
 function tick() {
   const c = counterParts();
@@ -865,7 +880,7 @@ const KEYS = {
   F1: ["edit.mode", { mode: "shuffle" }], F2: ["edit.mode", { mode: "slip" }], F3: ["edit.mode", { mode: "spot" }], F4: ["edit.mode", { mode: "grid" }],
   F5: ["edit.tool", { tool: "zoom" }], F6: ["edit.tool", { tool: "pointer" }], F9: ["edit.tool", { tool: "scrubber" }],
   "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"],
-  "C-d": ["demo.debug.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
+  "C-d": ["demo.debug.toggle"], "C-S-D": ["demo.changes.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
 };
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }

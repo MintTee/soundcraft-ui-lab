@@ -55,6 +55,10 @@
   const css = document.createElement("link");
   css.rel = "stylesheet"; css.href = `layouts/${id}/styles.css`;
   document.head.appendChild(css);
+  // Optional per layout: changes.js (what it changes from the baseline).
+  const ch = document.createElement("script");
+  ch.src = `layouts/${id}/changes.js`; ch.async = false; ch.onerror = () => ch.remove();
+  document.body.appendChild(ch);
   const js = document.createElement("script");
   js.src = `layouts/${id}/ui.js`; js.async = false;
   document.body.appendChild(js);
