@@ -1759,7 +1759,7 @@ const rollPitchMap = {
   },
 };
 function rollBox() {
-  return h("div", { cls: "rollwrap" }, h("div", { cls: "rollhold" }, h("canvas", { id: "roll" })),
+  return h("div", { cls: "rollwrap" }, h("div", { cls: "clip-meter", title: "Level of this clip's notes (fake)" }, h("i")), h("div", { cls: "rollhold" }, h("canvas", { id: "roll" })),
     minimap(true, rollPitchMap, "Notes: drag the box to scroll pitches, its edges to zoom, wheel to zoom"), h("div", { cls: "mmlabel" }),
     minimap(false, rollTimeMap, "Clip: drag the box to scroll, its edges to zoom, wheel to zoom"));
 }
@@ -2131,17 +2131,21 @@ function render() {
 }
 // ---- Fake meters: from the demo waveforms and MIDI notes at the playhead, with some jitter. ----
 const HELD = new Map(); // last shown level per meter, so that it falls instead of dropping
+// The level of one MIDI clip's own notes at `at`.
+function noteLevel(c, at) {
+  if (at < c.start || at >= c.start + c.length) return 0;
+  const tick = (at - c.start) / Core.samplesPerBeat() * 960;
+  let level = 0;
+  for (const n of c.notes) if (tick >= n[1] && tick < n[1] + n[2]) level = Math.max(level, n[3] / 127 * (1 - 0.4 * (tick - n[1]) / n[2]));
+  return level;
+}
 function trackLevel(t, at) {
   const anySolo = S.session.tracks.some((x) => x.mixer.solo);
   if (!S.transport.playing || !t.clips || t.mixer.mute || (anySolo && !t.mixer.solo)) return 0;
   if (MX.solo !== null && !t.clips.some((c) => c.id === MX.solo)) return 0;
   const c = t.clips.find((x) => at >= x.start && at < x.start + x.length);
   if (!c) return 0;
-  let level = 0;
-  if (c.kind === "Midi") {
-    const tick = (at - c.start) / Core.samplesPerBeat() * 960;
-    for (const n of c.notes) if (tick >= n[1] && tick < n[1] + n[2]) level = Math.max(level, n[3] / 127 * (1 - 0.4 * (tick - n[1]) / n[2]));
-  } else level = env(t.name, at);
+  const level = c.kind === "Midi" ? noteLevel(c, at) : env(t.name, at);
   return level * Math.min(1.3, 10 ** (t.mixer.volume / 40)) * (0.85 + 0.3 * Math.random());
 }
 function showLevel(key, el, level) {
@@ -2159,6 +2163,9 @@ function drawMeters() {
     showLevel("master" + i, bar, level);
   });
   $(".master .clip-light")?.classList.toggle("on", !!V.clipped);
+  // The MIDI Editor's meter: the notes of the clip it shows, whatever the mixer says.
+  const bar = $(".clip-meter i"), pc = bar && midiClip();
+  if (pc) showLevel("clip" + pc[1].id, bar, S.transport.playing ? noteLevel(pc[1], at) * (0.9 + 0.2 * Math.random()) : 0);
 }
 const masterMeter = () => h("div", { cls: "master", title: "Master level (fake). The top light stays on after a clip: click to clear." },
   h("button", { cls: "clip-light" + (V.clipped ? " on" : ""), onclick: () => { V.clipped = false; render(); } }),

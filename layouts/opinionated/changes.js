@@ -104,4 +104,7 @@ window.SC_CHANGES = [
   { area: "Markers", title: "Markers inside clips",
     detail: "M with a clip selected puts a marker in it (under the pointer, else at the cursor); it moves and copies with the clip. M with no clip selected adds a song marker. Ctrl+K finds both.",
     reason: "A note about a take belongs to the take, not to a position in the song." },
+  { area: "Meters", title: "A meter in the MIDI Editor",
+    detail: "Left of the keyboard: the level of the notes of the clip in the editor, during playback. Faked from note velocity.",
+    reason: "While editing one clip you see its own level without looking for its track." },
 ];
