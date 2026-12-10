@@ -20,7 +20,7 @@ const Core = (() => {
       selectedClips: new Set(),
       selection: { start: 443072, end: 443072 },
     },
-    transport: { playing: false, recording: false, loop: false, countoff: false, playhead: 0, oneCursor: false, run: null, lastLoop: null },
+    transport: { playing: false, recording: false, loop: false, countoff: false, countoffBars: 2, playhead: 0, oneCursor: false, run: null, lastLoop: null },
     view: { samplesPerPx: 1816, scroll: 0, zoomPresets: [400, 900, 1816, 4000, 9000] },
     undo: [],    // {label, before}
     redo: [],
@@ -272,6 +272,10 @@ const Core = (() => {
       const { start, end } = state.edit.selection;
       return end > start ? zoom((end - start) / width_px) : { ok: false, note: "no selection" };
     },
+    // Demo only.
+    "session.tempo_set": ({ bpm }) => { if (!(bpm >= 20 && bpm <= 400)) return { ok: false, note: "tempo: 20 to 400" }; snapshot("Tempo"); state.session.bpm = bpm; return { bpm }; },
+    "session.meter_set": ({ meter }) => { if (!(meter?.[0] >= 1 && meter[0] <= 32 && [1, 2, 4, 8, 16].includes(meter[1]))) return { ok: false, note: "meter such as 4/4 or 7/8" }; snapshot("Meter"); state.session.meter = meter; return { meter }; },
+    "options.countoff_bars": ({ bars }) => { state.transport.countoffBars = bars; state.transport.countoff = true; return { bars }; },
     "view.grid": ({ value }) => { state.edit.grid = value; return { value }; },
     "view.nudge": ({ value }) => { state.edit.nudge = value; return { value }; },
 

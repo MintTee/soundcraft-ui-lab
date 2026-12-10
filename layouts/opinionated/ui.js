@@ -28,7 +28,7 @@ const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
 // ---- UI-only state (layout, not session) ----
-const V = { window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
+const V = { gridMode: "auto", window: "edit", left: true, right: true, bottom: "midi", floats: [], dialog: null, filter: "", debug: true, changes: true, scrollX: 0 };
 
 const sc = (s) => s && s.replace(/Cmd/g, "Ctrl");
 const stub = (title, id) => { V.dialog = { title, id }; return { dialog: title }; };
@@ -59,6 +59,7 @@ Core.registerUi({
   "demo.changes.toggle": () => { V.changes = !V.changes; return { open: V.changes }; },
   "demo.plugin_window": ({ track, slot, plugin }) => (plugin ? float("plugin", `${track} · ${plugin}`) : stub(`Insert ${"ABCDE"[slot]} on ${track}: plug-in menu`, "demo.plugin_window")),
   "demo.stub": ({ title }) => stub(title, "demo.stub"),
+  "demo.grid_mode": ({ mode }) => { V.gridMode = mode; return { grid: mode }; },
 });
 function tab(t) { V.bottom = V.bottom === t ? null : t; return { bottom: V.bottom }; }
 
@@ -73,7 +74,7 @@ const APP_MENU = { label: "SoundCraft", items: [
   { label: "About SoundCraft", id: "window.about" }, { label: "Check for Updates…", id: "app.checkForUpdates" },
   { label: "Preferences...", id: "setup.preferences" }, { label: "Quit", id: "app.quit", shortcut: "Cmd+Q" }] };
 // Modes this layout does not have (see changes.js): drop their menu entries.
-const GONE = new Set(["tab_to_transient", "link_timeline_edit", "link_track_edit", "mirrored_midi", "insertion_follows_playback", "keyboard_focus", "automation_follows_edit", "loop_playback"].map((x) => "options." + x));
+const GONE = new Set(["tab_to_transient", "link_timeline_edit", "link_track_edit", "mirrored_midi", "insertion_follows_playback", "keyboard_focus", "automation_follows_edit", "loop_playback"].map((x) => "options." + x).concat("edit.snap_to_grid"));
 const prune = (items) => { for (let i = items.length - 1; i >= 0; i--) if (GONE.has(items[i].id)) items.splice(i, 1); else if (items[i].items) prune(items[i].items); };
 prune([APP_MENU, ...SC_MENUS]);
 function renderMenubar() {
@@ -129,9 +130,18 @@ function choose(ev, values, current, pick, label = (v) => v) {
   const r = ev.currentTarget.getBoundingClientRect();
   popup(values.map((v) => ({ label: label(v), on: v === current, run: () => pick(v) })), r.left, r.bottom, 0);
 }
-const GRIDS = ["1/4 note", "1/8 note", "1/16 note", "1/32 note"];
-const gridTicks = (g) => "0|0|" + 3840 / +g.split("/")[1].split(" ")[0];
-const NUDGES = ["0:00.010", "0:00.100", "0:00.500", "0:01.000", "0:05.000"];
+// The grid follows the zoom: the finest step still wide enough to aim at. The rulers draw it.
+// A ruler right-click picks triplets or a fixed value. Steps are in beats (quarter notes).
+const GRID_MODES = ["auto", "triplet", "1 bar", "1/4", "1/8", "1/16", "1/8T", "1/16T"];
+const GRID_NAMES = { auto: "Auto (follows zoom)", triplet: "Auto triplets" };
+const GRID_MIN_PX = 14;
+function gridBeats(beatPx) {
+  const m = V.gridMode, bar = S.session.meter[0];
+  if (m === "1 bar") return bar;
+  if (m !== "auto" && m !== "triplet") return 4 / parseInt(m.split("/")[1], 10) * (m.endsWith("T") ? 2 / 3 : 1);
+  const steps = [...(m === "auto" ? [1 / 8, 1 / 4, 1 / 2, 1] : [1 / 6, 1 / 3, 2 / 3]), ...[1, 2, 4, 8, 16, 32, 64].map((n) => n * bar)];
+  return steps.find((x) => x * beatPx >= GRID_MIN_PX) ?? 64 * bar;
+}
 
 // ---------------- toolbar ----------------
 const ICON = {
@@ -142,6 +152,7 @@ const ICON = {
   scrubber: '<path d="M3 6h3l4-3v10l-4-3H3z"/><path d="M12 5.5a3.5 3.5 0 0 1 0 5"/>',
   pencil: '<path d="M3 13l1-4 7-7 3 3-7 7z"/>',
   smart: '<path d="M2 3h12M8 3v10M5 13h6"/><path d="M2 8h3"/>',
+  metro: '<path d="M6 2h4l2 12H4zM8 11l5-8"/>',
   pointer: '<path d="M4 2v11l3-3 2 5 2-1-2-5h4z"/>',
   loop: '<path d="M4 5h7a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6"/>',
   stop: '<rect x="4" y="4" width="8" height="8"/>',
@@ -158,32 +169,43 @@ function counterParts() {
   const fmt = (s) => { const b = Core.barsBeats(s); return `${b.bar}| ${b.beat}| ${String(b.ticks).padStart(3, "0")}`; };
   const len = S.edit.selection.end - S.edit.selection.start;
   const lb = len / Core.samplesPerBeat();
-  return { main: `${bb.bar}| ${bb.beat}| ${String(bb.ticks).padStart(3, "0")}`, sub: Math.round(at), start: fmt(S.edit.selection.start), end: fmt(S.edit.selection.end),
+  return { time: Core.minSecs(at), main: `${bb.bar}| ${bb.beat}| ${String(bb.ticks).padStart(3, "0")}`, sub: Math.round(at), start: fmt(S.edit.selection.start), end: fmt(S.edit.selection.end),
     len: `${Math.floor(lb / 4)}| ${Math.floor(lb % 4)}| ${String(Math.floor((lb % 1) * 960)).padStart(3, "0")}` };
 }
 function renderToolbar() {
-  const e = S.edit, t = S.transport, c = counterParts();
-  const tool = (n, label) => tbtn(icon(n), "edit.tool", { tool: n }, e.tool.toLowerCase() === n, "", label);
+  const e = S.edit, t = S.transport, c = counterParts(), ranged = e.selection.end > e.selection.start;
+  const countMenu = (ev) => { ev.preventDefault(); choose(ev, [1, 2, 4, 0], t.countoff ? t.countoffBars : 0, (n) => (n ? d("options.countoff_bars", { bars: n }, "toolbar") : d("options.countoff", { value: false }, "toolbar")), (n) => (n ? `Count-in: ${n} bar${n > 1 ? "s" : ""}` : "No count-in")); };
+  const typed = (title, value, apply) => h("span", { cls: "edit-value", title: "Double-click to change " + title, ondblclick: () => valueBox(title, value, apply) }, value);
   $("#toolbar").replaceChildren(
-    h("div", { cls: "lcd", onclick: () => d("view.main_counter", { format: "min_secs" }, "toolbar") },
-      h("div", { cls: "big", id: "lcd-main" }, c.main),
-      h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "Start"), h("span", { id: "lcd-start", title: "Double-click to type a position (Enter)", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => { ev.stopPropagation(); positionBox(); } }, c.start), h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)),
-      h("div", { cls: "sub" }, h("span", { cls: "lbl" }, "Sub"), h("span", { id: "lcd-sub" }, `${c.sub} ▾`)),
-      h("div", { cls: "saved" }, S.dirty ? "modified · audio on" : "saved · audio on")),
-    h("div", { cls: "gridbox" },
-      h("span", {}, h("button", { cls: "pill" + (e.gridOn ? "" : " off"), onclick: () => d("edit.snap_to_grid", {}, "toolbar") }, "Grid"), " ♪"),
-      h("span", { style: { cursor: "pointer" }, onclick: (ev) => choose(ev, GRIDS, e.grid, (v) => d("view.grid", { value: v }, "toolbar"), (v) => `${v}  (${gridTicks(v)})`) }, gridTicks(e.grid) + " ▾"),
-      h("span", { style: { color: "var(--text)", fontFamily: "var(--font)" } }, "Nudge"),
-      h("span", { style: { cursor: "pointer" }, onclick: (ev) => choose(ev, NUDGES, e.nudge, (v) => d("view.nudge", { value: v }, "toolbar")) }, e.nudge + " ▾")),
-    h("div", { cls: "tgroup col transport" },
-      h("div", { cls: "row" }, tbtn(icon("loop"), "transport.loop_selection", {}, !!t.run?.loop, "", "Loop the selection (Shift+Space)"), tbtn(icon("stop"), "transport.stop", {}, false, "stop"),
-        tbtn(icon("play"), "transport.play_edit", {}, t.playing, "play", "Play the selection (Space)"), tbtn(icon("rec"), "transport.record", {}, t.recording, "rec")),
-      h("div", { cls: "row" }, tbtn(icon("rtz"), "transport.rtz"), tbtn(icon("rew"), "transport.rewind"), tbtn(icon("ffw"), "transport.fast_forward"), tbtn(icon("end"), "transport.go_to_end"))),
+    h("div", { cls: "lcd", title: "Double-click to type a position (Enter)", ondblclick: () => positionBox() },
+      h("div", {}, h("div", { cls: "big", id: "lcd-main" }, c.main), h("div", { cls: "time", id: "lcd-time" }, c.time)),
+      ranged ? h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)) : null),
+    h("div", { cls: "tgroup transport" }, tbtn(icon("rtz"), "transport.rtz", {}, false, "", "Return to start (Home)"),
+      tbtn(icon(t.playing ? "stop" : "play"), "transport.toggle_edit", {}, t.playing, "play", "Play the selection / stop (Space)"),
+      tbtn(icon("rec"), "transport.record", {}, t.recording, "rec"),
+      tbtn(icon("loop"), "transport.loop_selection", {}, !!t.run?.loop, "", "Loop the selection (Shift+Space)"),
+      h("button", { cls: "tbtn metro" + (t.countoff ? " on" : ""), title: "Count-in before recording. Right-click: bars", onclick: () => d("options.countoff", {}, "toolbar"), oncontextmenu: countMenu }, icon("metro"), t.countoff ? ` ${t.countoffBars}` : ""),
+      h("button", { cls: "tbtn caret", title: "Count-in bars", onclick: countMenu }, "▾")),
     h("div", { cls: "meterbox" },
-      h("button", { cls: "pill" + (t.countoff ? "" : " off"), onclick: () => d("options.countoff", {}, "toolbar") }, t.countoff ? "Count On" : "Count Off"), h("span", {}, "2 bars"),
-      h("span", { cls: "lbl" }, "Meter"), h("span", {}, S.session.meter.join("/")),
-      h("span", { cls: "lbl" }, "Tempo"), h("span", {}, `♩ ${S.session.bpm.toFixed(4)}`)),
-    h("div", { cls: "vu" }, h("i"), h("i")));
+      h("span", { cls: "lbl" }, "Tempo"), typed("tempo", String(+S.session.bpm.toFixed(4)), (v) => d("session.tempo_set", { bpm: +v.replace(",", ".") }, "toolbar")),
+      h("span", { cls: "lbl" }, "Meter"), typed("meter", S.session.meter.join("/"), (v) => d("session.meter_set", { meter: v.split("/").map(Number) }, "toolbar"))));
+}
+// A one-field box for the tempo and the meter.
+function valueBox(title, value, apply) {
+  const input = h("input", { value, spellcheck: "false" });
+  const box = h("div", { cls: "posbox" }, h("label", {}, "Set " + title), input);
+  const close = () => { input.onblur = null; box.remove(); };
+  input.onblur = close;
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") return close();
+    if (e.key !== "Enter") return;
+    const r = apply(input.value);
+    if (r.ok === false) return input.classList.add("bad");
+    close();
+  };
+  document.body.append(box);
+  input.focus(); input.select();
 }
 
 // ---------------- left dock ----------------
@@ -222,15 +244,27 @@ function renderEdit() {
     grid.push(h("div", { cls: "gridline" + (b % barStep === 0 ? " bar" : ""), style: { left: x + "px" } }));
   }
   for (let s = 0; s * Core.SR < xs(width); s += secStep) secs.push(h("div", { cls: "tick", style: { left: sx(s * Core.SR) + "px" } }, Core.minSecs(s * Core.SR).replace(/\.000$/, "").replace(/^0:/, s >= 60 ? "1:" : "0:")));
+  const beat = Core.samplesPerBeat(), step = gridBeats(beat / S.view.samplesPerPx), barBeats = S.session.meter[0];
+  const labels = beat / S.view.samplesPerPx >= 40;
+  for (let i = Math.floor(xs(0) / beat / step); i * step * beat < xs(width); i++) {
+    const at = i * step, inBar = ((at % barBeats) + barBeats) % barBeats, onBar = inBar < 1e-6 || barBeats - inBar < 1e-6;
+    if (onBar || step >= barBeats) continue;
+    const x = sx(at * beat), onBeat = Math.abs(at - Math.round(at)) < 1e-6;
+    bars.push(h("div", { cls: "tick sub" + (onBeat ? " beat" : ""), style: { left: x + "px" } }, labels && onBeat ? `${Math.floor(at / barBeats) + 1}.${Math.round(inBar) + 1}` : ""));
+    grid.push(h("div", { cls: "gridline minor", style: { left: x + "px" } }));
+  }
   const sel = S.edit.selection;
   const rulerClick = (e) => { const x = e.offsetX; d("edit.select", { start: Math.round(xs(x)), end: Math.round(xs(x)) }, "ruler"); };
-  const lanes = h("div", { cls: "ruler-lanes", title: "Click: move the playhead. Drag up/down: zoom. Drag sideways: scroll. Double-click: fit the session",
+  const lanes = h("div", { cls: "ruler-lanes", title: "Click: move the cursor. Drag up/down: zoom. Drag sideways: scroll. Double-click: fit the session. Right-click: grid",
     // A click redraws the rulers, so a double-click is read from the click count, not dblclick.
     onclick: (e) => {
       if (V.rulerDragged) { V.rulerDragged = false; return; }
       if (e.detail === 2) { V.scrollX = 0; d("view.zoom_fit", { width_px: ($("#center").clientWidth || 1150) - 150 }, "ruler double-click"); }
       else rulerClick(e);
-    }, onmousedown: rulerDown },
+    }, onmousedown: rulerDown, oncontextmenu: (e) => {
+      e.preventDefault(); closeMenus(); openMenu = "dropdown";
+      popup(GRID_MODES.map((m) => ({ label: "Grid: " + (GRID_NAMES[m] || m), on: V.gridMode === m, run: () => d("demo.grid_mode", { mode: m }, "ruler menu") })), e.clientX, e.clientY, 0);
+    } },
     h("div", { cls: "ruler-lane" }, ...bars), h("div", { cls: "ruler-lane" }, ...secs),
     h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--tempo-bar)", left: sx(0) + "px" } }, String(S.session.bpm))),
     h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--meter-bar)", left: sx(0) + "px" } }, S.session.meter.join("/"))),
@@ -244,7 +278,8 @@ function renderEdit() {
   const tracks = h("div", { cls: "tracks-scroll", id: "tracks-scroll" }, ...trackRows(grid));
   mmTime = minimap(false, timeMap, "Arrangement: drag the box to scroll, its edges to zoom, wheel to zoom");
   mmTracks = minimap(true, trackMap, "Tracks: drag the box to scroll, its edges to resize all tracks, wheel to resize");
-  el.replaceChildren(rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), mmTime), mmTracks);
+  el.classList.add("has-master");
+  el.replaceChildren(masterMeter(), rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "mmlabel" }, "Overview"), mmTime), mmTracks);
   // Alt held: scrub, whatever is under the pointer (clip, trim edge, gain line, curve).
   // Capture phase, so no other gesture sees the press. Track headers keep their own.
   tracks.addEventListener("mousedown", (e) => { if (e.button === 0 && e.altKey && e.clientX >= $(".ruler-lanes").getBoundingClientRect().left) scrub(e, "Alt-drag on tracks"); }, true);
@@ -291,9 +326,9 @@ function withGroups(ids) {
   }
   return [...out];
 }
-const gridSamples = () => Core.samplesPerBeat() * 4 / +S.edit.grid.split("/")[1].split(" ")[0];
+const gridSamples = () => gridBeats(Core.samplesPerBeat() / S.view.samplesPerPx) * Core.samplesPerBeat();
 // Magnetic snapping: within REACH px, a position is pulled to a clip edge, a marker, the
-// playhead or a grid line (the Grid pill turns the grid's pull off). Ctrl moves freely.
+// playhead or a grid line. Ctrl moves freely.
 const REACH = 8;
 let FREE = false, SHIFT = false;
 for (const type of ["mousedown", "mousemove", "mouseup", "dragover", "drop", "keydown", "keyup"]) addEventListener(type, (e) => { FREE = e.ctrlKey || e.metaKey; SHIFT = e.shiftKey; }, true);
@@ -1058,6 +1093,25 @@ function clipItems(clips, src) {
       .map(([what, name]) => ({ label: "Paste " + name, disabled: none || !ATTRS, run: () => pasteAttrs(what, clips, src) })),
   ];
 }
+// ", ." move the selected clips by one grid step (Ctrl: 1 ms) and say how far.
+let nudgeTag = 0;
+function nudge(dir, fine, src) {
+  const by = dir * Math.round(fine ? Core.SR / 1000 : gridSamples());
+  const ids = [...S.edit.selectedClips].filter((id) => Core.findClip(id)), { start, end } = S.edit.selection;
+  let at;
+  if (ids.length) {
+    if (d("edit.move_clips", { clips: ids, by }, src).ok === false) return;
+    const spans = ids.map((id) => Core.findClip(id));
+    at = Math.min(...spans.map(([, c]) => c.start));
+    selectRange([...new Set(spans.map(([t]) => t.id))], at, Math.max(...spans.map(([, c]) => c.start + c.length)), src);
+  } else {
+    at = Math.max(0, start + by);
+    d("edit.select", { start: at, end: at + end - start }, src);
+  }
+  const el = (ids.length && document.querySelector(`.clip[data-clip="${ids[0]}"]`)) || $("#ph-arrow"), r = el.getBoundingClientRect();
+  showPos({ clientX: r.left, clientY: r.top + 20 }, posText(at), `${dir > 0 ? "+" : "−"}${fine ? "1 ms" : "1 grid step"}`);
+  clearTimeout(nudgeTag); nudgeTag = setTimeout(() => $("#postag")?.remove(), 900);
+}
 // Drag on the rulers: up/down zooms around where the drag started, sideways scrolls.
 // Scrub: the playhead follows the pointer (the real app plays the audio under it). Alt-drag on
 // the rulers or the tracks scrubs, and so does dragging the playhead.
@@ -1124,7 +1178,7 @@ function trackRow(t, grid) {
       ht >= LARGE ? h("div", { cls: "dyn" }, h("span", { cls: "dd", style: { flex: "0 0 18px", padding: 0 }, onclick: () => d("demo.stub", { title: "Track menu" }, "track header") }, "✱"),
         h("span", { cls: "dd", onclick: () => d("demo.stub", { title: "Elastic audio menu" }, "track header") }, "dyn"),
         h("span", { cls: "dd green", onclick: (ev) => choose(ev, AUTO, t.mixer.automation, (v) => d("mix.automation_mode", { tracks: [t.id], mode: v.toLowerCase() }, "track header"), (v) => v.toLowerCase()) }, t.mixer.automation.toLowerCase())) : null));
-  if (ht >= LARGE) head.append(h("div", { cls: "hmeter", "data-track": t.id, title: "Level (fake)" }, h("i")));
+  head.append(h("div", { cls: "hmeter", "data-track": t.id, title: "Level (fake)" }, h("i")));
   const sel = S.edit.selection;
   const lane = h("div", { cls: "lane", style: { height: ht + "px" } }, ...grid.map((g) => g.cloneNode()));
   if (t.view === "volume" || !t.clips.length) {
@@ -1427,7 +1481,7 @@ const tx = (tick) => KB + (tick - MX.scroll) * MX.zx;
 const xt = (x) => (x - KB) / MX.zx + MX.scroll;
 const py = (p) => RUL + (MX.top - p) * MX.zy;
 const yp = (y) => Math.ceil(MX.top - (y - RUL) / MX.zy);
-const gridT = () => 3840 / +S.edit.grid.split("/")[1].split(" ")[0];
+const gridT = () => Math.round(gridBeats(960 * MX.zx) * 960);
 // Magnetic here too. Ctrl at the press drags velocity, so for a free move press it once dragging.
 const tickReach = () => Math.min(REACH / MX.zx, gridT() / 3);
 const snapT = (t) => (FREE || !S.edit.gridOn ? Math.round(t) : Math.round(t + (nearest([Math.round(t / gridT()) * gridT() - t], tickReach()) ?? 0)));
@@ -1976,18 +2030,49 @@ function render() {
   $("#debug").classList.toggle("closed", !V.debug);
   renderChanges();
 }
+// ---- Fake meters: from the demo waveforms and MIDI notes at the playhead, with some jitter. ----
+const HELD = new Map(); // last shown level per meter, so that it falls instead of dropping
+function trackLevel(t, at) {
+  const anySolo = S.session.tracks.some((x) => x.mixer.solo);
+  if (!S.transport.playing || !t.clips || t.mixer.mute || (anySolo && !t.mixer.solo)) return 0;
+  if (MX.solo !== null && !t.clips.some((c) => c.id === MX.solo)) return 0;
+  const c = t.clips.find((x) => at >= x.start && at < x.start + x.length);
+  if (!c) return 0;
+  let level = 0;
+  if (c.kind === "Midi") {
+    const tick = (at - c.start) / Core.samplesPerBeat() * 960;
+    for (const n of c.notes) if (tick >= n[1] && tick < n[1] + n[2]) level = Math.max(level, n[3] / 127 * (1 - 0.4 * (tick - n[1]) / n[2]));
+  } else level = env(t.name, at);
+  return level * Math.min(1.3, 10 ** (t.mixer.volume / 40)) * (0.85 + 0.3 * Math.random());
+}
+function showLevel(key, el, level) {
+  const shown = S.transport.playing ? Math.max(level, (HELD.get(key) || 0) * 0.88) : 0;
+  HELD.set(key, shown);
+  el.style.height = Math.min(1, shown) * 100 + "%";
+}
+function drawMeters() {
+  const at = S.transport.playhead, levels = new Map(S.session.tracks.map((t) => [t.id, trackLevel(t, at)]));
+  document.querySelectorAll(".hmeter").forEach((m) => showLevel(+m.dataset.track, m.firstChild, levels.get(+m.dataset.track) || 0));
+  const sum = Math.sqrt([...levels.values()].reduce((n, x) => n + x * x, 0)) * 0.72;
+  document.querySelectorAll(".master i").forEach((bar, i) => {
+    const level = sum * (0.92 + 0.16 * Math.random());
+    if (level > 1) V.clipped = true;
+    showLevel("master" + i, bar, level);
+  });
+  $(".master .clip-light")?.classList.toggle("on", !!V.clipped);
+}
+const masterMeter = () => h("div", { cls: "master", title: "Master level (fake). The top light stays on after a clip: click to clear." },
+  h("button", { cls: "clip-light" + (V.clipped ? " on" : ""), onclick: () => { V.clipped = false; render(); } }),
+  h("div", { cls: "bars" }, h("div", {}, h("i")), h("div", {}, h("i"))));
 function tick() {
   const c = counterParts();
   $("#lcd-main") && ($("#lcd-main").textContent = c.main);
-  $("#lcd-sub") && ($("#lcd-sub").textContent = `${c.sub} ▾`);
+  $("#lcd-time") && ($("#lcd-time").textContent = c.time);
   $("#big-counter") && ($("#big-counter").textContent = c.main);
   const x = sx(S.transport.playhead) + "px";
   document.querySelectorAll(".playhead").forEach((p) => { p.style.left = x; p.style.display = ""; });
   $("#ph-arrow") && ($("#ph-arrow").style.left = x);
-  document.querySelectorAll(".hmeter").forEach((m) => {
-    const t = S.session.tracks.find((x) => x.id === +m.dataset.track);
-    m.firstChild.style.height = (t && !t.mixer.mute ? env(t.name, S.transport.playhead) * 100 : 0) + "%";
-  });
+  drawMeters();
   if (MX.solo !== null) { // clip-only playback ends with the clip
     const pc = midiClip();
     if (!pc || pc[1].id !== MX.solo || S.transport.playhead >= pc[1].start + pc[1].length) { endSolo(); return d("transport.stop", {}, "midi editor"); }
@@ -1996,6 +2081,7 @@ function tick() {
 }
 Core.on((kind) => {
   if (kind === "tick") return tick();
+  if (!S.transport.playing) HELD.clear();
   if (MX.solo !== null && !S.transport.playing) endSolo();
   const search = document.activeElement?.classList.contains("search");
   render();
@@ -2012,7 +2098,7 @@ const PAL_GROUPS = [["action", "Actions", 6], ["clip", "Clips", 6], ["track", "T
 const PAL_BADGE = { action: "›", clip: "▭", track: "≡", marker: "⚑", file: "♫", help: "?" };
 const HELP = () => [
   { title: "Search (Ctrl+K)", detail: "One box for actions, clips, tracks, markers, files and help. Prefixes: > actions, @ clips, # tracks, ! markers, ? help. Ctrl+F opens it on clips. Enter opens the result; on clips, Alt+Enter selects every match." },
-  { title: "Keyboard basics", detail: "Space play the selection / stop · Shift+Space loop · Enter while playing: stop here · Tab / Shift+Tab clip edges · Ctrl+←/→ transients · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
+  { title: "Keyboard basics", detail: ", / . nudge by a grid step (Ctrl: 1 ms) · Space play the selection / stop · Shift+Space loop · Enter while playing: stop here · Tab / Shift+Tab clip edges · Ctrl+←/→ transients · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
   ...(window.SC_CHANGES || []).map((c) => ({ title: c.title, detail: c.detail })),
 ];
 function menuLeaves() {
@@ -2195,6 +2281,9 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     d(e.shiftKey ? "transport.loop_selection" : "transport.toggle_edit", {}, e.shiftKey ? "key Shift+Space" : "key Space");
     return;
+  }
+  if ((e.key === "," || e.key === ".") && !e.altKey && V.window === "edit" && !openMenu && !V.dialog) {
+    e.preventDefault(); nudge(e.key === "." ? 1 : -1, e.ctrlKey || e.metaKey, "key " + (e.ctrlKey ? "Ctrl+" : "") + e.key); return;
   }
   if (e.key === "Enter" && S.transport.playing && !openMenu && !V.dialog) { e.preventDefault(); d("transport.stop_here", {}, "key Enter"); return; }
   if (V.window === "edit" && !V.dialog && !e.altKey && !e.metaKey) {

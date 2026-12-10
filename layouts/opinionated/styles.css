@@ -392,3 +392,19 @@ button { font: inherit; color: inherit; }
 .covered { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, #e0505099 0 4px, #0000 4px 9px); border-inline: 1px solid #e05050; z-index: 11; pointer-events: none; }
 
 .loop-brace { position: absolute; top: 0; height: 5px; background: #3fbf6a; border: solid #3fbf6a; border-width: 0 2px; pointer-events: none; z-index: 3; }
+
+.lcd { grid-template-columns: auto auto; align-items: center; min-width: 190px; cursor: default; user-select: none; }
+.lcd .time { font-size: 13px; line-height: 16px; color: var(--lcd); }
+.transport .metro { width: auto; min-width: 34px; }
+.transport .caret { width: 18px; min-width: 18px; padding: 0; }
+.edit-value { cursor: text; }
+.ruler-lane .tick.sub { font-size: 9px; color: var(--text-dim); height: 5px; top: auto; bottom: 0; line-height: 0; }
+.ruler-lane .tick.sub.beat { height: 9px; }
+.gridline.minor { opacity: .6; }
+.edit.has-master { padding-left: 18px; }
+.master { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; display: flex; flex-direction: column; gap: 3px; padding: 3px; background: var(--panel); border-right: 1px solid var(--line); }
+.master .clip-light { height: 9px; flex: none; padding: 0; border: 0; border-radius: 2px; background: #3a1c1c; cursor: pointer; }
+.master .clip-light.on { background: #ff4b3e; }
+.master .bars { flex: 1; display: flex; gap: 2px; min-height: 0; }
+.master .bars div { flex: 1; background: #14210f; display: flex; flex-direction: column; justify-content: flex-end; }
+.master .bars i { display: block; height: 0; background: #4caf50; }
