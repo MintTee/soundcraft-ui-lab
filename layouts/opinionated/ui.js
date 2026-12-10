@@ -1635,9 +1635,12 @@ function stack(t) {
   const dot = (key) => ((t.auto?.[key] || []).length ? " has" : "");
   const chips = Core.chainOf(t).map((b) => h("button", { cls: `tbtn param blk ${b.type}` + (at.key === blockKey(b) ? " on" : "") + (b.bypass ? " bypassed" : "") + dot(blockKey(b)), "data-block": b.id,
     title: "Click: edit. Drag: reorder. Right-click: rename, bypass, duplicate, remove", onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name));
-  return h("div", { cls: "ae-stack" }, ...chips,
+  // The signal goes down: an arrow between each step, with "+ Add" where a new block lands.
+  const flow = () => h("span", { cls: "flow" }, "↓");
+  return h("div", { cls: "ae-stack" }, ...chips.flatMap((c) => [c, flow()]),
     h("button", { cls: "tbtn add", title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.right, r.top); } }, "+ Add"),
+    flow(),
     h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume: always last", onclick: () => pickBlock(t, "volume") }, "Fader"));
 }
 // Behind a gain curve: the other gain curves, faintly, and their sum where it means something,

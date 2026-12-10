@@ -463,7 +463,8 @@ button { font: inherit; color: inherit; }
 .autoed .curve.gains path.sum { stroke: #ffd27f; stroke-dasharray: 5 4; opacity: .8; }
 .bottom .mtools .info:has(~ .flat) { flex: 1; }
 .ae-left { display: flex; min-width: 0; min-height: 0; background: #262a2f; }
-.ae-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 6px 4px 6px 8px; overflow-y: auto; }
+.ae-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 6px 4px 6px 8px; overflow-y: auto; }
+.ae-stack .flow { flex: none; height: 14px; line-height: 13px; text-align: center; font-size: 13px; color: #7fd0ff; }
 .ae-stack .tbtn { flex: none; height: 22px; justify-content: flex-start; overflow: hidden; white-space: nowrap; font-size: 12px; }
 .ae-stack .blk { cursor: grab; }
 .ae-stack .blk.plugin { border-radius: 10px; }
@@ -471,6 +472,5 @@ button { font: inherit; color: inherit; }
 .ae-stack .blk.bypassed { text-decoration: line-through; opacity: .5; }
 .ae-stack .blk.dragging { opacity: .8; z-index: 2; position: relative; }
 .ae-stack .add { justify-content: center; border-style: dashed; color: var(--text-dim); }
-.ae-stack .last { margin-top: auto; }
 .ae-scale { flex: none; width: 44px; }
 .ae-scale span { right: 4px; }
