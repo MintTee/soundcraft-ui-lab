@@ -1404,9 +1404,6 @@ function renderBottom() {
   if (V.bottom === "midi") {
     const [t, c] = midiClip() || [midiTrack(), null];
     const b = (label, id, p) => tbtn(label, id, p, false, "", id);
-    tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click: playhead · double-click: add / delete · drag: select · Alt-drag: scrub · Space: play clip`),
-      b("Reverse Notes", "midi.reverse"), b("Invert Pitches", "midi.invert"), b("Double Length", "midi.double_length"), b("Halve Length", "midi.halve_length"),
-      b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration")];
     content = rollBox();
   } else if (V.bottom === "memory") {
     tools = [h("b", {}, "MEMORY LOCATIONS"), h("span", { cls: "info" }, ""), tbtn("+ New", "markers.add")];
@@ -1432,10 +1429,11 @@ function renderBottom() {
       ...S.undo.map((u, i) => h("tr", { cls: i === S.undo.length - 1 ? "cur" : "" }, h("td", {}, String(i + 1)), h("td", {}, u.label))),
       ...[...S.redo].reverse().map((u) => h("tr", { cls: "undone" }, h("td", {}, "–"), h("td", {}, u.label))));
   }
-  const view = V.bottom === "midi" ? [nameToggles("notes", "Notes"), nameToggles("keys", "Keys"),
-    h("button", { cls: "tbtn", title: "Play or stop this clip only (Space in the editor)", onclick: togglePlayClip }, S.transport.playing && MX.solo !== null ? "■ Stop" : "▶ This clip"),
-h("button", { cls: "tbtn", title: "Show or hide the velocity lane (V)", onclick: toggleVelLane }, MX.velLane ? "Velocity lane ▾" : "Velocity lane ▸")] : [];
-  el.replaceChildren(split, h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title), h("div", { cls: "mtools viewtools" }, ...view)), h("div", { cls: "mtools" }, ...tools), h("div", { cls: "content" }, content));
+  el.classList.toggle("midi", V.bottom === "midi");
+  // The MIDI Editor has one row (tab, clip, actions); the other panels a tab row and a tool row.
+  const row = V.bottom === "midi" ? [h("div", { cls: "docrow mtools" }, h("div", { cls: "doctab" }, title), ...midiBar())]
+    : [h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title)), h("div", { cls: "mtools" }, ...tools)];
+  el.replaceChildren(split, ...row, h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
 }
 // ---- Curves without a tool: clip gain lines and automation lanes ----
@@ -1568,10 +1566,37 @@ const pitchName = (p, on, octave = true) => [on.abc && ABC[p % 12] + (octave ? M
 function setNames(where, on) { Object.assign(MX.names[where], on); renderBottom(); }
 // N cycles off → letters → solfège → both (Shift+N: the keyboard).
 function cycleNames(where) { const n = MX.names[where], i = (+n.abc + 2 * +n.sol + 1) % 4; setNames(where, { abc: !!(i & 1), sol: !!(i & 2) }); }
-function nameToggles(where, label) {
-  const b = (key, text) => h("button", { cls: "tbtn" + (MX.names[where][key] ? " on" : ""), title: `${text} names on the ${label.toLowerCase()} (${where === "keys" ? "Shift+N" : "N"} cycles)`,
-    onclick: () => setNames(where, { [key]: !MX.names[where][key] }) }, text);
-  return h("span", { cls: "names" }, label, b("abc", "C D E"), b("sol", "Do Ré Mi"));
+// Note commands, shared by the Transform menu and a right-click on a note.
+const noteCmd = (label, id, p = {}) => ({ label, on: false, run: () => d(id, p, "midi editor") });
+const transformItems = () => [noteCmd("Reverse Notes", "midi.reverse"), noteCmd("Invert Pitches", "midi.invert"),
+  noteCmd("Double Length", "midi.double_length"), noteCmd("Halve Length", "midi.halve_length"), noteCmd("Legato", "event.change_duration"),
+  noteCmd("Velocity +10", "event.change_velocity", { delta: 10 }), noteCmd("Velocity −10", "event.change_velocity", { delta: -10 })];
+const viewItems = () => [...[["notes", "Notes", "N"], ["keys", "Keys", "Shift+N"]].flatMap(([where, label, key]) => [["abc", "C D E"], ["sol", "Do Ré Mi"]].map(([k, text]) =>
+  ({ label: `${label}: ${text}`, on: MX.names[where][k], shortcut: k === "abc" ? key : "", run: () => setNames(where, { [k]: !MX.names[where][k] }) }))),
+  { label: "Velocity lane", on: MX.velLane, shortcut: "V", run: toggleVelLane }];
+const helpItems = () => ["Click: place the playhead", "Double-click: add or delete a note", "Drag: select, or move and trim notes",
+  "Alt-drag: scrub", "Ctrl-drag a note: velocity", "Shift+Alt-drag: copy", "Space: play this clip"].map((label) => ({ label, on: false, disabled: true }));
+function menuAt(items, x, y) { closeMenus(); openMenu = "dropdown"; popup(items, x, y, 0); }
+function midiBar() {
+  const [t, c] = midiClip() || [midiTrack(), null];
+  const menu = (text, title, items) => h("button", { cls: "tbtn", title, onmousedown: (e) => e.stopPropagation(),
+    onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(items(), r.left, r.bottom); } }, text);
+  const info = [t?.name, c && c.name !== t.name ? c.name : null, c && `${c.notes.length} notes`, MX.sel.size ? `${MX.sel.size} selected` : null];
+  return [h("span", { cls: "info" }, info.filter(Boolean).join(" · ")),
+    h("button", { cls: "tbtn", title: "Play or stop this clip only (Space in the editor)", onclick: togglePlayClip }, S.transport.playing && MX.solo !== null ? "■ Stop" : "▶ This clip"),
+    h("button", { cls: "tbtn", title: "Quantize the selected notes, or all of the clip", onclick: () => d("event.quantize", {}, "midi editor") }, "Quantize"),
+    menu("Transform ▾", "Change the selected notes, or all of the clip", transformItems),
+    menu("View ▾", "Note names and velocity lane", viewItems),
+    menu("?", "Mouse and keys in the editor", helpItems)];
+}
+function rollMenu(e) {
+  e.preventDefault();
+  const cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, pc = midiClip();
+  if (!pc || x < KB || y < RUL || y >= cv.height - laneH()) return;
+  const i = noteAt(pc[1].notes, x, y);
+  if (i < 0) return;
+  if (!MX.sel.has(i)) { MX.sel = new Set([i]); MX.focus = true; renderBottom(); }
+  menuAt([noteCmd("Quantize", "event.quantize"), ...transformItems()], e.clientX, e.clientY);
 }
 const KB = 50, VEL_H = 70, RUL = 16, VEL_TALL = 16;
 const laneH = () => (MX.velLane ? VEL_H : 0);
@@ -1622,7 +1647,7 @@ function drawRoll() {
   const W = box.clientWidth, H = box.clientHeight;
   cv.width = W; cv.height = H;
   const g = cv.getContext("2d"), pc = midiClip(), rollH = H - laneH();
-  cv.onmousedown = rollDown; cv.onwheel = rollWheel; cv.onmousemove = rollHover;
+  cv.onmousedown = rollDown; cv.onwheel = rollWheel; cv.onmousemove = rollHover; cv.oncontextmenu = rollMenu;
   if (!pc) { g.fillStyle = "#888"; g.font = "13px sans-serif"; g.fillText("No MIDI clip selected. Click here to start one at the playhead.", 20, 30); return; }
   const [t, c] = pc;
   if (MX.clip !== c.id) { // a new clip: fit its pitch range in view
