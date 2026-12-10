@@ -1482,7 +1482,7 @@ function renderChanges() {
     h("div", { cls: "ch-head" }, h("b", {}, `Changes from baseline · ${list.length}`), h("span", { style: { flex: 1 } }),
       h("button", { onclick: () => d("demo.changes.toggle", {}, "changes box") }, "×")),
     h("div", { cls: "ch-list" }, ...list.map((c) => h("div", { cls: "ch-item" },
-      h("span", { cls: "ch-area" }, c.area), h("b", {}, c.title), h("div", { cls: "ch-detail" }, c.detail)))));
+      h("span", { cls: "ch-area" }, c.area), h("b", {}, c.title), h("div", { cls: "ch-detail" }, c.detail), c.reason && h("div", { cls: "ch-reason" }, h("i", {}, "Reason: "), c.reason)))));
 }
 function renderTabs() {
   const tabs = [["midi", "MIDI EDITOR", "window.midi_editor"], ["memory", "MEMORY LOCATIONS", "window.memory_locations"], ["history", "UNDO HISTORY", "window.undo_history"], ["files", "FILES", "demo.files_tab"]];

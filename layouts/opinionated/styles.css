@@ -362,3 +362,4 @@ button { font: inherit; color: inherit; }
 .bottom .mtools .names .tbtn.on { background: #2d5a8c; border-color: #8cc4ff; }
 .bottom .docrow { display: flex; justify-content: space-between; min-width: 0; }
 .bottom .docrow .viewtools { background: none; gap: 14px; }
+.changes .ch-reason { color: var(--text-dim); opacity: .8; margin-top: 3px; border-left: 2px solid #3d7fd0; padding-left: 6px; }
