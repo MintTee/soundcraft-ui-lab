@@ -35,6 +35,7 @@ Core.registerUi({
   "window.midi_editor": () => tab("midi"),
   "window.memory_locations": () => tab("memory"),
   "window.undo_history": () => tab("history"),
+  "demo.files_tab": () => tab("files"),
   "window.clip_list": () => { V.right = !V.right; return { open: V.right }; },
   "window.track_list": () => { V.left = !V.left; return { open: V.left }; },
   "window.system_usage": () => float("usage", "System Usage"),
@@ -191,27 +192,11 @@ function renderLeft() {
 }
 
 // ---------------- right dock (clip list) ----------------
+// Opinionated: no clip panel. Files are a bottom-dock tab; clips are found with Ctrl+K / Ctrl+F.
 function renderRight() {
-  const el = $("#right");
-  if (V.window === "mix") { el.style.display = "none"; return; }
-  el.style.display = "";
-  if (!V.right) { el.replaceChildren(h("div", { cls: "collapse", onclick: () => d("demo.dock.toggle", { side: "right" }) }, "«")); return; }
-  const f = V.filter.toLowerCase();
-  const audio = S.session.tracks.filter((t) => t.kind === "Audio");
-  const rows = [
-    ...audio.map((t) => ({ name: `${t.name} (${t.format === "Stereo" ? 2 : 1}ch)`, src: true, color: [120, 120, 120] })),
-    ...S.session.tracks.flatMap((t) => t.clips.map((c) => ({ name: c.name, color: t.color, id: c.id, track: t.id }))),
-  ].filter((r) => r.name.toLowerCase().includes(f));
-  const search = h("input", { cls: "search", placeholder: "🔍 Find clips", value: V.filter });
-  search.oninput = () => d("demo.clip_filter", { text: search.value }, "clip list");
-  el.replaceChildren(
-    h("div", { cls: "collapse", onclick: () => d("demo.dock.toggle", { side: "right" }) }, "»"),
-    h("div", {}, h("span", { cls: "dock-tab" }, "Clips")), h("h4", {}, "CLIPS"), search,
-    h("div", { cls: "list" }, ...rows.map((r) => h("div", {
-      cls: "list-row" + (r.id && S.edit.selectedClips.has(r.id) ? " sel" : ""), style: r.src ? { fontWeight: 700 } : {},
-      onclick: () => r.id && d("edit.select", { tracks: [r.track], clips: [r.id] }, "clip list"),
-    }, h("span", { cls: "chip-sq", style: { background: rgb(r.color) } }), r.name))));
-  if (document.activeElement?.classList?.contains("search") === false && V.focusSearch) search.focus();
+  V.right = false;
+  $("#right").replaceChildren();
+  $("#right").style.display = V.window === "mix" ? "none" : "";
 }
 
 // ---------------- edit window ----------------
@@ -594,6 +579,10 @@ function trackRow(t, grid) {
   }
   lane.append(h("div", { cls: "playhead", style: { left: sx(S.transport.playhead) + "px", display: S.transport.playing ? "" : "none" } }));
   lane.onmousedown = (e) => laneDown(e, t, lane);
+  // A file dragged from the Files tab lands where it is dropped (audio tracks only).
+  lane.ondragover = (e) => { if (t.kind === "Audio" && e.dataTransfer.types.includes("text/x-sc-source")) { e.preventDefault(); lane.classList.add("drop"); } };
+  lane.ondragleave = () => lane.classList.remove("drop");
+  lane.ondrop = (e) => { e.preventDefault(); lane.classList.remove("drop"); d("clip.place_source", { source: +e.dataTransfer.getData("text/x-sc-source"), track: t.id, at: snap(laneAt(e, lane)) }, "files drag"); };
   lane.onmousemove = (e) => {
     if (dragging) return;
     const j = jointAt(e, t, lane);
@@ -657,7 +646,7 @@ function renderBottom() {
   const el = $("#bottom");
   el.classList.toggle("closed", !V.bottom || V.window === "mix");
   if (!V.bottom) return;
-  const title = { midi: "MIDI Editor", memory: "Memory Locations", history: "Undo History" }[V.bottom];
+  const title = { midi: "MIDI Editor", memory: "Memory Locations", history: "Undo History", files: "Files" }[V.bottom];
   let tools, content;
   if (V.bottom === "midi") {
     const t = midiTrack(), c = t?.clips[0];
@@ -671,6 +660,19 @@ function renderBottom() {
     content = h("table", { cls: "ptable" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Location"), h("th", {}, "Min:Secs")),
       ...S.session.markers.map((m, i) => h("tr", { style: { cursor: "pointer" }, onclick: () => d("markers.recall", { number: i + 1 }, "memory locations") },
         h("td", {}, String(i + 1)), h("td", {}, m.name), h("td", {}, (({ bar, beat, ticks }) => `${bar}| ${beat}| ${String(ticks).padStart(3, "0")}`)(Core.barsBeats(m.start))), h("td", {}, Core.minSecs(m.start)))));
+  } else if (V.bottom === "files") {
+    // Imported files: drag one onto an audio track, or place it at the insertion point.
+    const srcs = Core.sources(), sel = [...S.edit.selectedTracks].map((id) => S.session.tracks.find((t) => t.id === id)).find((t) => t && t.kind === "Audio");
+    const unused = srcs.filter((s) => !s.used).length;
+    tools = [h("b", {}, "FILES"), h("span", { cls: "info" }, `${srcs.length} files · ${unused} unused · drag a file onto an audio track`),
+      h("button", { cls: "tbtn", disabled: !unused, title: "Remove files no clip uses", onclick: () => d("demo.stub", { title: "Clear unused files" }, "files") }, "Clear unused…")];
+    content = h("table", { cls: "ptable files" }, h("tr", {}, h("th", {}, "File"), h("th", {}, "Channels"), h("th", {}, "Length"), h("th", {}, "Used"), h("th", {}, "")),
+      ...srcs.map((s) => h("tr", { draggable: "true", title: "Drag onto an audio track",
+        ondragstart: (e) => { e.dataTransfer.setData("text/x-sc-source", String(s.id)); e.dataTransfer.effectAllowed = "copy"; } },
+        h("td", {}, h("b", {}, s.name)), h("td", {}, s.channels + "ch"), h("td", {}, Core.minSecs(s.length)),
+        h("td", { cls: s.used ? "" : "unused" }, s.used ? `${s.used} clips` : "unused"),
+        h("td", {}, h("button", { cls: "tbtn", disabled: !sel, title: sel ? `At the insertion point on ${sel.name}` : "Select an audio track first",
+          onclick: () => d("clip.place_source", { source: s.id, track: sel.id, at: S.edit.selection.start }, "files") }, "Place on selected track")))));
   } else {
     tools = [h("b", {}, "UNDO HISTORY"), h("span", { cls: "info" }, `${S.undo.length} steps`), tbtn("Undo", "edit.undo"), tbtn("Redo", "edit.redo")];
     content = h("table", { cls: "ptable" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Operation")),
@@ -814,7 +816,7 @@ function renderChanges() {
       h("span", { cls: "ch-area" }, c.area), h("b", {}, c.title), h("div", { cls: "ch-detail" }, c.detail)))));
 }
 function renderTabs() {
-  const tabs = [["midi", "MIDI EDITOR", "window.midi_editor"], ["memory", "MEMORY LOCATIONS", "window.memory_locations"], ["history", "UNDO HISTORY", "window.undo_history"]];
+  const tabs = [["midi", "MIDI EDITOR", "window.midi_editor"], ["memory", "MEMORY LOCATIONS", "window.memory_locations"], ["history", "UNDO HISTORY", "window.undo_history"], ["files", "FILES", "demo.files_tab"]];
   $("#tabs").replaceChildren(...tabs.map(([k, l, id]) => h("span", { cls: "tab" + (V.bottom === k && V.window === "edit" ? " on" : ""), onclick: () => d(id, {}, "dock tabs") }, l)));
   $("#status").replaceChildren(`${S.session.name} · ${S.session.sampleRate} Hz · 24-bit · ${S.session.tracks.length} tracks · UI demo, no audio`,
     h("span", { cls: "spacer" }), h("span", { cls: "dbg-toggle", onclick: () => d("demo.changes.toggle", {}, "status bar") }, `Changes (${(window.SC_CHANGES || []).length}) (Ctrl+Shift+D)`),

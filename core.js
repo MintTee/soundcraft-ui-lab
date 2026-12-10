@@ -55,6 +55,12 @@ const Core = (() => {
     if (!p || !p.tracks) return tr.filter((t) => state.edit.selectedTracks.has(t.id));
     return p.tracks.map((r) => tr.find((t) => t.id === r || t.name === r)).filter(Boolean);
   }
+  // Imported files (the demo session has none listed): one per audio track, named after it.
+  const sources = () => state.session.tracks.filter((t) => t.kind === "Audio").map((t, i) => ({
+    id: 9000 + i, name: t.name, channels: t.format === "Stereo" ? 2 : 1,
+    length: Math.max(SR, ...t.clips.map((c) => c.length)),
+    used: state.session.tracks.reduce((n, x) => n + x.clips.filter((c) => c.name === t.name).length, 0),
+  }));
   const findClip = (id) => state.session.tracks.flatMap((t) => t.clips.map((c) => [t, c])).find(([, c]) => c.id === id);
 
   function snapshot(label) {
@@ -135,6 +141,17 @@ const Core = (() => {
       if (r.offset !== undefined) r.offset += at - r.start;
       l.length = at - l.start; r.start = at; r.length = end - at;
       return { left: l.id, right: r.id, at };
+    },
+    // {source, track, at?}: put a whole imported file on an audio track (at: samples).
+    "clip.place_source": (p = {}) => {
+      const src = sources().find((x) => x.id === p.source || x.name === p.source);
+      const [t] = trackRefs({ tracks: [p.track] });
+      if (!src || !t || t.kind !== "Audio") return { ok: false, note: "needs a file and an audio track" };
+      snapshot("Place File");
+      const id = Math.max(...state.session.tracks.flatMap((x) => [x.id, ...x.clips.map((c) => c.id)])) + 1;
+      const c = { id, name: src.name, start: Math.max(0, Math.round(p.at ?? state.edit.selection.start)), length: src.length, kind: "Audio" };
+      t.clips.push(c); t.clips.sort((a, b) => a.start - b.start);
+      return { clip: id, track: t.id };
     },
     "edit.select_none": () => { state.edit.selectedClips.clear(); return {}; },
     "edit.select_all": () => {
@@ -376,6 +393,6 @@ const Core = (() => {
     onLog: (f) => logListeners.add(f),
     registerUi: (handlers) => Object.assign(UIH, handlers),
     has: (id) => !!(H[id] || UIH[id]),
-    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip,
+    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip, sources,
   };
 })();

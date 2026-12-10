@@ -20,4 +20,6 @@ window.SC_CHANGES = [
     detail: "Hidden tracks leave a striped divider in place ('▸ 1 hidden: Hats'); click it to show them. 'hide' shows on a header on hover." },
   { area: "Tracks", title: "Folders are groups",
     detail: "Ctrl+G puts the selected tracks in a folder. Edit and Mix toggles say what it links; with Edit on, a selection on one track covers the group. The folder lane sums up its clips. 'out' and 'ungroup' on hover." },
+  { area: "Panels", title: "No clip panel; Files tab in the bottom dock",
+    detail: "The right-hand clip list is gone (the timeline gains its width). Imported files sit in a FILES tab next to MIDI Editor: drag one onto an audio track, or 'Place on selected track' at the insertion point. Clips are found with Ctrl+K / Ctrl+F." },
 ];

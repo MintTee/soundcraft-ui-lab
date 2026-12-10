@@ -96,8 +96,10 @@ button { font: inherit; color: inherit; }
 /* Opinionated: the Tracks and Groups panel is gone (no left dock). */
 #left { width: 0; min-width: 0; border: 0; padding: 0; overflow: hidden; }
 .main.left-closed { grid-template-columns: 0 1fr var(--right-w); }
-.main.right-closed { grid-template-columns: var(--left-w) 1fr 14px; }
-.main.left-closed.right-closed { grid-template-columns: 0 1fr 14px; }
+/* Opinionated: no clip panel either (right dock). */
+#right { width: 0; min-width: 0; border: 0; padding: 0; overflow: hidden; }
+.main.right-closed { grid-template-columns: var(--left-w) 1fr 0; }
+.main.left-closed.right-closed { grid-template-columns: 0 1fr 0; }
 .main.mix { grid-template-columns: var(--left-w) 1fr; }
 .main.mix.left-closed { grid-template-columns: 0 1fr; }
 .dock { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -155,6 +157,10 @@ button { font: inherit; color: inherit; }
 .changes .ch-item { padding: 4px 0; border-bottom: 1px solid #222; line-height: 1.4; }
 .changes .ch-area { display: inline-block; min-width: 60px; margin-right: 6px; font-size: 9px; text-transform: uppercase; color: #8cc4ff; }
 .changes .ch-detail { color: var(--text-dim); }
+/* Files tab. */
+.ptable.files tr[draggable] { cursor: grab; }
+.ptable.files td.unused { color: #e0b050; }
+.lane.drop { box-shadow: inset 0 0 0 2px #8cc4ff; }
 /* Folders are groups. */
 .folder-head { background: #323a44; }
 .folder-head .name { text-align: left; }
