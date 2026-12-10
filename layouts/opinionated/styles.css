@@ -274,6 +274,11 @@ button { font: inherit; color: inherit; }
 .bottom { background: var(--panel); border-top: 1px solid var(--line); display: grid; grid-template-rows: 30px 26px 1fr; height: 370px; min-height: 0; }
 .bottom.closed { display: none; }
 .bottom { position: relative; }
+/* A thick dark edge, a light line and a grip: where the timeline ends and the panel starts. */
+.bottom { border-top: 5px solid #0a0a0a; box-shadow: inset 0 1px #6a6a6a, 0 -3px 8px #0009; z-index: 5; }
+.bottom .split { top: -5px; height: 10px; }
+.bottom .split::after { content: ""; position: absolute; left: calc(50% - 24px); top: 1px; width: 48px; height: 3px; border-radius: 2px; background: #777; }
+.mmhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 3px #000; pointer-events: none; display: none; }
 .bottom.midi { grid-template-rows: 30px 1fr; }
 .bottom .split { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; z-index: 20; }
 .bottom .split:hover { background: #8cc4ff66; }

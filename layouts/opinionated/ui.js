@@ -293,6 +293,7 @@ function renderEdit() {
   const tracks = h("div", { cls: "tracks-scroll", id: "tracks-scroll" }, ...trackRows(grid));
   mmTime = minimap(false, timeMap, "Arrangement: drag the box to scroll, its edges to zoom, wheel to zoom");
   mmTracks = minimap(true, trackMap, "Tracks: drag the box to scroll, its edges to resize all tracks, wheel to resize");
+  mmTime.append(h("i", { cls: "mmhead" }));
   el.classList.add("has-master");
   const strip = h("div", { cls: "sections" });
   el.replaceChildren(masterMeter(), rulers, tracks, mmTracks);
@@ -331,6 +332,7 @@ function renderEdit() {
   drawSelection();
   applyFindHighlight();
   mmTime.paint(); mmTracks.paint();
+  overviewHead();
 }
 
 // ---- Opinionated: one selection for time and clips ----
@@ -2207,6 +2209,13 @@ function drawMeters() {
 const masterMeter = () => h("div", { cls: "master", title: "Master level (fake). The top light stays on after a clip: click to clear." },
   h("button", { cls: "clip-light" + (V.clipped ? " on" : ""), onclick: () => { V.clipped = false; render(); } }),
   h("div", { cls: "bars" }, h("div", {}, h("i")), h("div", {}, h("i"))));
+// The playhead on the overview, while playing or scrubbing.
+function overviewHead() {
+  const el = $(".mmhead");
+  if (!el) return;
+  el.style.display = S.transport.playing || SCRUB ? "block" : "none";
+  el.style.left = S.transport.playhead / timeMap.get().total * 100 + "%";
+}
 function tick() {
   const c = counterParts();
   $("#lcd-main") && ($("#lcd-main").textContent = c.main);
@@ -2216,6 +2225,7 @@ function tick() {
   document.querySelectorAll(".playhead").forEach((p) => { p.style.left = x; p.style.display = ""; });
   $("#ph-arrow") && ($("#ph-arrow").style.left = x);
   drawMeters();
+  overviewHead();
   if (MX.solo !== null) { // clip-only playback ends with the clip
     const pc = midiClip();
     if (!pc || pc[1].id !== MX.solo || S.transport.playhead >= pc[1].start + pc[1].length) { endSolo(); return d("transport.stop", {}, "midi editor"); }
