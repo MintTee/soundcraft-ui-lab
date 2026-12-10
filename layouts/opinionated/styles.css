@@ -157,6 +157,29 @@ button { font: inherit; color: inherit; }
 .changes .ch-item { padding: 4px 0; border-bottom: 1px solid #222; line-height: 1.4; }
 .changes .ch-area { display: inline-block; min-width: 60px; margin-right: 6px; font-size: 9px; text-transform: uppercase; color: #8cc4ff; }
 .changes .ch-detail { color: var(--text-dim); }
+/* Search everything (Ctrl+K): the box in the menu bar and the palette under it. */
+.menubar .omni-slot { flex: 1; display: flex; justify-content: center; padding: 0 210px 0 12px; min-width: 0; }
+.omni { display: flex; align-items: center; gap: 8px; width: min(460px, 100%); height: 20px; padding: 0 8px; background: #23272d; border: 1px solid #3a424c; border-radius: 5px; color: var(--text-dim); font: inherit; font-size: 12px; cursor: text; }
+.omni:hover { border-color: #5b6878; color: var(--text); }
+.omni .omni-text { flex: 1; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.omni kbd, .palette kbd { font: 10px var(--mono); padding: 0 4px; border: 1px solid #4a525c; border-radius: 3px; color: var(--text-dim); }
+.pal-wrap { position: fixed; inset: 0; z-index: 150; background: #0006; }
+.palette { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); width: min(640px, calc(100vw - 32px)); max-height: 70vh; display: flex; flex-direction: column; background: #1e2227; border: 1px solid #3d7fd0; border-radius: 8px; box-shadow: 0 12px 40px #000c; overflow: hidden; }
+.pal-input { margin: 8px; padding: 6px 10px; font-size: 14px; background: #121518; color: var(--text); border: 1px solid #3a424c; border-radius: 5px; outline: none; }
+.pal-input:focus { border-color: #3d7fd0; }
+.pal-list { overflow-y: auto; padding: 0 4px 4px; }
+.pal-group { padding: 6px 8px 2px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #8cc4ff; }
+.pal-row { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 4px; cursor: pointer; min-width: 0; }
+.pal-row.on { background: #2c4a70; }
+.pal-row.disabled { opacity: 0.4; cursor: default; }
+.pal-badge { width: 16px; text-align: center; color: var(--text-dim); flex: none; }
+.pal-label { flex: none; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+.pal-sub { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-dim); font-size: 11px; }
+.pal-empty { padding: 10px; color: var(--text-dim); }
+.pal-foot { padding: 4px 10px; border-top: 1px solid #333; font-size: 10px; color: var(--text-dim); }
+/* While searching clips: matches light up, the rest dim. */
+.tracks-scroll.finding .clip:not(.hit) { opacity: 0.3; }
+.clip.hit { outline: 2px solid #e0c060; outline-offset: -2px; }
 /* Files tab. */
 .ptable.files tr[draggable] { cursor: grab; }
 .ptable.files td.unused { color: #e0b050; }

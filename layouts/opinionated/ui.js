@@ -70,7 +70,8 @@ function renderMenubar() {
     t.onmousedown = (e) => { e.stopPropagation(); openMenu === m.label ? closeMenus() : showMenu(m, t); };
     t.onmouseenter = () => { if (openMenu && openMenu !== m.label) showMenu(m, t); };
     return t;
-  }), h("span", { cls: "title" }, `${S.session.name}  —  ${V.window === "edit" ? "Edit" : "Mix"}`));
+  }), h("span", { cls: "omni-slot" }, h("button", { cls: "omni", title: "Search everything (Ctrl+K)", onclick: () => openPalette("") },
+    h("span", { cls: "omni-icon" }, "⌕"), h("span", { cls: "omni-text" }, `Search ${S.session.name}: actions, clips, tracks, help…`), h("kbd", {}, "Ctrl+K"))));
 }
 function closeMenus() { document.querySelectorAll(".menu-pop").forEach((p) => p.remove()); openMenu = null; renderMenubar(); }
 function showMenu(m, anchor) {
@@ -243,6 +244,7 @@ function renderEdit() {
   };
   drawClips();
   drawSelection();
+  applyFindHighlight();
 }
 
 // ---- Opinionated: one selection for time and clips ----
@@ -798,7 +800,7 @@ function renderFloats() {
     };
     return win;
   }), V.dialog ? h("div", { cls: "scrim", onclick: (e) => { if (e.target.classList.contains("scrim")) closeDialog(); } },
-    h("div", { cls: "dialog" }, h("h3", {}, V.dialog.title), h("div", { cls: "db" }, `Dialog not mocked yet (from ${V.dialog.id}).`, h("br"), "Draft its design here later."),
+    h("div", { cls: "dialog" }, h("h3", {}, V.dialog.title), h("div", { cls: "db" }, ...(V.dialog.body ? [V.dialog.body] : [`Dialog not mocked yet (from ${V.dialog.id}).`, h("br"), "Draft its design here later."])),
       h("div", { cls: "df" }, h("button", { cls: "tbtn", onclick: closeDialog }, "Cancel"), h("button", { cls: "tbtn on", onclick: closeDialog }, "OK")))) : null);
 }
 function closeDialog() { V.dialog = null; d("demo.dialog.close", {}, "dialog"); }
@@ -848,6 +850,147 @@ Core.on((kind) => {
   if (search) { const s = $(".search"); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
 });
 
+// ---------------- search everything (Ctrl+K) ----------------
+// One box for actions (every menu command), clips, tracks, markers, files and help.
+// Prefixes narrow it: > actions, @ clips, # tracks, ! markers, ? help. Ctrl+F opens it on
+// clips (type ">" for actions only). While it is open, matching clips light up on the timeline.
+const PAL = { wrap: null, input: null, list: null, items: [], idx: 0, open: false };
+const PAL_KINDS = { ">": "action", "@": "clip", "#": "track", "!": "marker", "?": "help" };
+const PAL_GROUPS = [["action", "Actions", 6], ["clip", "Clips", 6], ["track", "Tracks", 4], ["marker", "Markers", 3], ["file", "Files", 3], ["help", "Help", 3]];
+const PAL_BADGE = { action: "›", clip: "▭", track: "≡", marker: "⚑", file: "♫", help: "?" };
+const HELP = () => [
+  { title: "Search (Ctrl+K)", detail: "One box for actions, clips, tracks, markers, files and help. Prefixes: > actions, @ clips, # tracks, ! markers, ? help. Ctrl+F opens it on clips. Enter opens the result; on clips, Alt+Enter selects every match." },
+  { title: "Keyboard basics", detail: "Space play/stop · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
+  ...(window.SC_CHANGES || []).map((c) => ({ title: c.title, detail: c.detail })),
+];
+function menuLeaves() {
+  const out = [];
+  const walk = (items, path) => items.forEach((it) => it.items ? walk(it.items, [...path, it.label]) : it.id && out.push({ ...it, path: path.join(" › ") }));
+  [APP_MENU, ...SC_MENUS].forEach((m) => walk(m.items, [m.label]));
+  return out;
+}
+function paletteQuery() {
+  let q = PAL.input.value, kind = null;
+  const m = q.match(/^([>@#!?])\s*/);
+  if (m) { kind = PAL_KINDS[m[1]]; q = q.slice(m[0].length); }
+  return { kind, words: q.toLowerCase().split(/\s+/).filter(Boolean) };
+}
+const palMatch = (words, ...texts) => {
+  const t = texts.join(" ").toLowerCase();
+  if (!words.every((w) => t.includes(w))) return -1;
+  return words.length && texts[0].toLowerCase().startsWith(words[0]) ? 2 : 1;
+};
+const clipHits = (words) => S.session.tracks.flatMap((t) => t.clips.filter(() => words.length).map((c) => [t, c])).filter(([t, c]) => palMatch(words, c.name, t.name) >= 0);
+function paletteItems() {
+  const { kind, words } = paletteQuery(), all = [];
+  const add = (k, score, label, sub, run, more = {}) => { if (score >= 0 && (!kind || kind === k)) all.push({ kind: k, score, label, sub, run, ...more }); };
+  for (const it of menuLeaves()) add("action", palMatch(words, it.label, it.path), it.label, it.path, () => runCommand(it), { key: sc(it.shortcut || ""), disabled: it.disabled });
+  for (const t of S.session.tracks) for (const c of t.clips)
+    add("clip", words.length || kind === "clip" ? palMatch(words, c.name, t.name) : -1, c.name, `${t.name} · bar ${Core.barsBeats(c.start).bar} · ${Core.minSecs(c.start)}`, () => gotoClip(t, c));
+  for (const t of S.session.tracks)
+    add("track", palMatch(words, t.name, t.kind), t.name, t.kind + (t.hidden ? " · hidden" : "") + (folderOf(t) ? ` · in ${folderOf(t).name}` : ""), () => gotoTrack(t));
+  S.session.markers.forEach((m, i) => add("marker", palMatch(words, m.name, "marker"), m.name, `Marker ${i + 1} · ${Core.minSecs(m.start)}`, () => d("markers.recall", { number: i + 1 }, "search")));
+  for (const s of Core.sources()) add("file", palMatch(words, s.name, "file"), s.name, `File · ${s.channels}ch · ${s.used ? s.used + " clips" : "unused"}`, () => { V.bottom = "files"; render(); });
+  for (const hl of HELP()) add("help", palMatch(words, hl.title, hl.detail), hl.title, hl.detail, () => { V.dialog = { title: hl.title, id: "help", body: hl.detail }; render(); });
+  const out = [];
+  for (const [k, name, limit] of PAL_GROUPS) {
+    const g = all.filter((x) => x.kind === k).sort((a, b) => b.score - a.score || (a.disabled ? 1 : 0) - (b.disabled ? 1 : 0)).slice(0, kind ? 60 : limit);
+    if (g.length) out.push({ header: name }, ...g);
+  }
+  return out;
+}
+function runCommand(it) {
+  const r = d(it.id, {}, "search");
+  if (r && r.note === "not mocked in demo" && /(\.\.\.|…)$/.test(it.label)) { V.dialog = { title: it.label.replace(/(\.\.\.|…)$/, ""), id: it.id }; render(); }
+}
+// Show a track: unhide it, open its folder, scroll it into view.
+function reveal(t) {
+  if (t.hidden) d("track.hide", { tracks: [t.id], hidden: false }, "search");
+  const f = folderOf(t);
+  if (f && !f.open) d("track.folder_toggle", { track: f.id, open: true }, "search");
+  if (V.window !== "edit") d("window.edit", {}, "search");
+}
+const scrollToRow = (t) => document.querySelector(`#tracks-scroll .track[data-track="${t.id}"]`)?.scrollIntoView({ block: "nearest" });
+function gotoClip(t, c) {
+  reveal(t);
+  const span = (($("#center").clientWidth || 1000) - 150) * S.view.samplesPerPx;
+  if (c.start < V.scrollX || c.start + Math.min(c.length, span * 0.8) > V.scrollX + span) V.scrollX = Math.max(0, c.start - span * 0.1);
+  selectRange([t.id], c.start, c.start + c.length, "search");
+  scrollToRow(t);
+}
+function gotoTrack(t) { reveal(t); d("edit.select", { tracks: [t.id] }, "search"); scrollToRow(t); }
+function selectAllHits() {
+  const hits = clipHits(paletteQuery().words);
+  if (!hits.length) return;
+  hits.forEach(([t]) => reveal(t));
+  const at = Math.min(...hits.map(([, c]) => c.start));
+  d("edit.select", { tracks: [...new Set(hits.map(([t]) => t.id))], clips: hits.map(([, c]) => c.id), start: at, end: at }, "search Alt+Enter");
+}
+function applyFindHighlight() {
+  const scroller = $("#tracks-scroll");
+  if (!scroller) return;
+  const { kind, words } = PAL.open ? paletteQuery() : { words: [] };
+  const on = PAL.open && words.length && (!kind || kind === "clip");
+  scroller.classList.toggle("finding", !!on);
+  const hits = new Set(on ? clipHits(words).map(([, c]) => c.id) : []);
+  scroller.querySelectorAll(".clip").forEach((el) => el.classList.toggle("hit", hits.has(+el.dataset.clip)));
+}
+function refreshPalette() {
+  PAL.items = paletteItems();
+  const runnable = PAL.items.map((x, i) => (x.header || x.disabled ? -1 : i)).filter((i) => i >= 0);
+  if (!runnable.includes(PAL.idx)) PAL.idx = runnable[0] ?? -1;
+  PAL.list.replaceChildren(...(PAL.items.length ? PAL.items.map((x, i) => x.header ? h("div", { cls: "pal-group" }, x.header)
+    : h("div", { cls: "pal-row" + (i === PAL.idx ? " on" : "") + (x.disabled ? " disabled" : ""), onmousemove: () => { if (!x.disabled && PAL.idx !== i) { PAL.idx = i; refreshPalette(); } },
+      onmousedown: (e) => { e.preventDefault(); if (!x.disabled) palRun(x, e.altKey); } },
+      h("span", { cls: "pal-badge " + x.kind }, PAL_BADGE[x.kind]), h("span", { cls: "pal-label" }, x.label), h("span", { cls: "pal-sub" }, x.sub), x.key ? h("kbd", {}, x.key) : null))
+    : [h("div", { cls: "pal-empty" }, "No match. Prefixes: > actions  @ clips  # tracks  ! markers  ? help")]));
+  PAL.list.querySelector(".pal-row.on")?.scrollIntoView({ block: "nearest" });
+  applyFindHighlight();
+}
+function palRun(x, alt) {
+  closePalette();
+  if (alt && x.kind === "clip") return selectAllHits();
+  x.run();
+}
+function openPalette(prefix) {
+  if (!PAL.wrap) {
+    PAL.input = h("input", { cls: "pal-input", spellcheck: "false", placeholder: "Search actions, clips, tracks, markers, files, help…" });
+    PAL.list = h("div", { cls: "pal-list" });
+    PAL.wrap = h("div", { cls: "pal-wrap", onmousedown: (e) => { if (e.target === PAL.wrap) closePalette(); } },
+      h("div", { cls: "palette" }, PAL.input, PAL.list,
+        h("div", { cls: "pal-foot" }, "↑↓ move · Enter open · Alt+Enter select all matching clips · Esc close · > actions  @ clips  # tracks  ! markers  ? help")));
+    PAL.input.oninput = () => { PAL.idx = 0; refreshPalette(); };
+    PAL.input.onkeydown = (e) => {
+      const runnable = PAL.items.map((x, i) => (x.header || x.disabled ? -1 : i)).filter((i) => i >= 0);
+      const at = runnable.indexOf(PAL.idx);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        PAL.idx = runnable[(at + (e.key === "ArrowDown" ? 1 : -1) + runnable.length) % runnable.length] ?? -1;
+        refreshPalette();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (e.altKey && clipHits(paletteQuery().words).length) { closePalette(); selectAllHits(); }
+        else if (PAL.items[PAL.idx]) palRun(PAL.items[PAL.idx], false);
+      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePalette(); }
+    };
+    document.body.append(PAL.wrap);
+  }
+  PAL.open = true;
+  PAL.wrap.style.display = "";
+  PAL.input.value = prefix;
+  PAL.idx = 0;
+  refreshPalette();
+  PAL.input.focus();
+  PAL.input.setSelectionRange(prefix.length, prefix.length);
+}
+function closePalette() {
+  if (!PAL.open) return;
+  PAL.open = false;
+  PAL.wrap.style.display = "none";
+  applyFindHighlight();
+}
+Core.registerUi({ "window.search": () => { setTimeout(() => openPalette(""), 0); return { open: true }; } });
+
 // ---------------- debug log ----------------
 const logEl = $("#debug-log");
 let lastEntry = null;
@@ -885,6 +1028,12 @@ const KEYS = {
   "C-d": ["demo.debug.toggle"], "C-S-D": ["demo.changes.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
 };
 addEventListener("keydown", (e) => {
+  // Search everything: Ctrl+K; Ctrl+F opens it on clips. (Ctrl+Shift+P is the browser's private window.)
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === "k" || e.key === "f")) {
+    e.preventDefault();
+    openPalette(e.key === "k" ? "" : "@ ");
+    return;
+  }
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }
   if (e.key === "Escape") {
     e.preventDefault();
