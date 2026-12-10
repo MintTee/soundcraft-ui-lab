@@ -1478,7 +1478,11 @@ function renderBottom() {
   // The editors have one row (tab, what is shown, actions); the other panels a tab row and a tool row.
   const row = bar ? [h("div", { cls: "docrow mtools" }, h("div", { cls: "doctab" }, title), ...bar())]
     : [h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title)), h("div", { cls: "mtools" }, ...tools)];
+  // The panel is rebuilt on every command: keep where its lists were scrolled.
+  const kept = el.dataset.panel === V.bottom ? [".content", ".ae-stack"].map((q) => [q, el.querySelector(q)?.scrollTop]) : [];
   el.replaceChildren(split, ...row, h("div", { cls: "content" }, content));
+  el.dataset.panel = V.bottom;
+  for (const [q, top] of kept) if (top) el.querySelector(q).scrollTop = top;
   if (V.bottom === "midi") drawRoll();
   if (V.bottom === "automation") drawAutoEditor();
 }
@@ -2411,7 +2415,8 @@ Core.registerUi({ "demo.dialog.close": () => ({}) });
 function renderChanges() {
   let el = $("#changes");
   if (!V.changes) { el?.remove(); return; }
-  if (!el) { el = h("div", { cls: "changes", id: "changes" }); ($("#devtools") || document.body).insertBefore(el, $("#debug")); }
+  if (el) return; // the list never changes: rebuilding it would lose the scroll position
+  el = h("div", { cls: "changes", id: "changes" }); ($("#devtools") || document.body).insertBefore(el, $("#debug"));
   const list = window.SC_CHANGES || [];
   el.replaceChildren(
     h("div", { cls: "ch-head" }, h("b", {}, `Changes from baseline · ${list.length}`), h("span", { style: { flex: 1 } }),
@@ -2682,6 +2687,8 @@ Core.onLog((e) => {
   const same = lastEntry && lastEntry.id === e.id && lastEntry.source === e.source && e.time - lastEntry.time < 600;
   const cls = { engine: "i", ui: "s", demo: "n" }[e.layer];
   const p = { ...e.params }; delete p.merge;
+  // Follow new entries only when already at the end: scrolling up to read stays put.
+  const atEnd = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 8;
   const line = h("div", { cls: "e" }, h("span", { cls: "t" }, e.time.toTimeString().slice(0, 8) + "." + String(e.time.getMilliseconds()).padStart(3, "0")), " ",
     h("span", { cls: "s" }, `[${e.source}]`), " ", h("span", { cls }, e.id), " ", h("span", { cls: "p" }, short(p)), " → ",
     h("span", { cls: "r" + (e.handled ? "" : " miss") }, (e.handled ? `${e.by}: ` : "") + short(e.result)),
@@ -2689,7 +2696,7 @@ Core.onLog((e) => {
   if (same) { lastEntry.el.replaceWith(line); e.count = (lastEntry.count || 1) + 1; } else e.count = 1;
   e.el = line; lastEntry = e;
   if (!same) logEl.append(line);
-  logEl.scrollTop = logEl.scrollHeight;
+  if (atEnd) logEl.scrollTop = logEl.scrollHeight;
 });
 $("#dbg-clear").onclick = () => { logEl.replaceChildren(); lastEntry = null; };
 $("#dbg-close").onclick = () => d("demo.debug.toggle", {}, "debug box");

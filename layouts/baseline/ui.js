@@ -684,6 +684,8 @@ Core.onLog((e) => {
   const same = lastEntry && lastEntry.id === e.id && lastEntry.source === e.source && e.time - lastEntry.time < 600;
   const cls = { engine: "i", ui: "s", demo: "n" }[e.layer];
   const p = { ...e.params }; delete p.merge;
+  // Follow new entries only when already at the end: scrolling up to read stays put.
+  const atEnd = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 8;
   const line = h("div", { cls: "e" }, h("span", { cls: "t" }, e.time.toTimeString().slice(0, 8) + "." + String(e.time.getMilliseconds()).padStart(3, "0")), " ",
     h("span", { cls: "s" }, `[${e.source}]`), " ", h("span", { cls }, e.id), " ", h("span", { cls: "p" }, short(p)), " → ",
     h("span", { cls: "r" + (e.handled ? "" : " miss") }, (e.handled ? `${e.by}: ` : "") + short(e.result)),
@@ -691,7 +693,7 @@ Core.onLog((e) => {
   if (same) { lastEntry.el.replaceWith(line); e.count = (lastEntry.count || 1) + 1; } else e.count = 1;
   e.el = line; lastEntry = e;
   if (!same) logEl.append(line);
-  logEl.scrollTop = logEl.scrollHeight;
+  if (atEnd) logEl.scrollTop = logEl.scrollHeight;
 });
 $("#dbg-clear").onclick = () => { logEl.replaceChildren(); lastEntry = null; };
 $("#dbg-close").onclick = () => d("demo.debug.toggle", {}, "debug box");
