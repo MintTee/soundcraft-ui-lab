@@ -124,7 +124,7 @@ button { font: inherit; color: inherit; }
 .groups .list-row { padding-left: 32px; }
 
 /* ---- edit window ---- */
-.edit { display: grid; grid-template-rows: auto 1fr 14px; grid-template-columns: minmax(0, 1fr) 14px; min-width: 0; min-height: 0; background: var(--timeline); position: relative; }
+.edit { display: grid; grid-template-rows: auto 1fr 36px; grid-template-columns: minmax(0, 1fr) 26px; min-width: 0; min-height: 0; background: var(--timeline); position: relative; }
 .rulers { display: grid; grid-template-columns: var(--header-w) 1fr; font-size: 12px; }
 .ruler-labels { background: var(--panel); text-align: right; font-weight: 600; }
 .ruler-labels div { height: 18px; padding-right: 6px; line-height: 18px; }
@@ -264,8 +264,6 @@ button { font: inherit; color: inherit; }
 .selrange { position: absolute; top: 0; bottom: 0; background: #8cc4ff33; border-left: 1px solid #8cc4ffcc; border-right: 1px solid #8cc4ffcc; pointer-events: none; z-index: 4; }
 .insertion { z-index: 4; position: absolute; top: 0; bottom: 0; width: 1px; background: #ddd; pointer-events: none; animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
-.hscroll { background: var(--panel); position: relative; }
-.hscroll .thumb { position: absolute; top: 3px; height: 6px; background: #555; border-radius: 3px; }
 .auto-line { position: absolute; left: 0; right: 0; height: 1px; background: #ddd; }
 .lane .autolabel { position: absolute; left: 6px; top: 4px; font-size: 11px; color: var(--text-dim); }
 
@@ -344,18 +342,19 @@ button { font: inherit; color: inherit; }
 .debug .n { color: #f0c419; }
 .tooltip { position: fixed; background: #111; border: 1px solid #555; padding: 3px 7px; border-radius: 3px; font-size: 12px; pointer-events: none; z-index: 200; }
 
-/* Zoom scales: a graduated strip per zoom axis. */
+/* Minimaps: one strip per zoom axis, with a box on what is in view. */
 .edit > .rulers { grid-column: 1 / -1; }
-.edit > .tracks-scroll { grid-column: 1; grid-row: 2; }
-.edit > .zscale.v { grid-column: 2; grid-row: 2; }
-.edit > .hrow { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) 160px; min-width: 0; }
-.zscale { position: relative; background-color: #222; cursor: pointer; user-select: none; }
-.zscale.h { background-image: repeating-linear-gradient(90deg, #666 0 1px, transparent 1px calc((100% - 9px) / 10)); background-size: calc(100% - 8px) 60%; background-position: 4px 50%; background-repeat: no-repeat; }
-.zscale.v { background-image: repeating-linear-gradient(0deg, #666 0 1px, transparent 1px calc((100% - 6px) / 5)); background-size: 60% calc(100% - 8px); background-position: 50% 4px; background-repeat: no-repeat; }
-.zscale .knob { position: absolute; background: #8cc4ff; border-radius: 2px; pointer-events: none; }
-.zscale.h .knob { top: 1px; bottom: 1px; width: 8px; }
-.zscale.v .knob { left: 1px; right: 1px; height: 8px; }
-.rollwrap { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) 14px; grid-template-rows: minmax(0, 1fr) 14px; }
+.edit > .tracks-scroll { grid-column: 1; grid-row: 2; scrollbar-width: none; }
+.edit > .minimap.v { grid-column: 2; grid-row: 2; }
+.edit > .hrow { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: var(--header-w) minmax(0, 1fr); min-width: 0; }
+.mmlabel { background: var(--panel); font-size: 11px; color: var(--text-dim); text-align: right; padding-right: 6px; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; }
+.minimap { position: relative; overflow: hidden; background: #181818; border: 1px solid #333; user-select: none; min-width: 0; min-height: 0; }
+.minimap canvas { position: absolute; left: 0; top: 0; }
+.minimap .mmview { position: absolute; background: #8cc4ff26; border: 1px solid #8cc4ff; box-sizing: border-box; pointer-events: none; }
+.minimap.h .mmview { top: 0; bottom: 0; border-width: 1px 3px; }
+.minimap.v .mmview { left: 0; right: 0; border-width: 3px 1px; }
+.rollwrap { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) 26px; grid-template-rows: minmax(0, 1fr) 30px; }
+.rollwrap > .mmlabel { grid-column: 2; }
+.rollwrap > .minimap.h { grid-column: 1; grid-row: 2; margin-left: 50px; }
 .rollhold { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .rollhold canvas { position: absolute; left: 0; top: 0; }
-.rollwrap > .zscale.h { justify-self: end; width: 160px; }
