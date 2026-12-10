@@ -45,6 +45,15 @@ Core.registerUi({
   "window.memory_locations": () => tab("memory"),
   "window.undo_history": () => tab("history"),
   "demo.files_tab": () => tab("files"),
+  // The automation editor shares the bottom panel. Asking again for the shown track closes it.
+  "demo.automation_editor": ({ track } = {}) => {
+    if (V.bottom === "automation" && (track === undefined || V.autoTrack === track)) V.bottom = null;
+    else {
+      V.bottom = "automation";
+      if (track !== undefined) { V.autoTrack = track; S.edit.selectedTracks = new Set([track]); }
+    }
+    return { bottom: V.bottom, track: V.autoTrack };
+  },
   "window.clip_list": () => { V.right = !V.right; return { open: V.right }; },
   "window.track_list": () => { V.left = !V.left; return { open: V.left }; },
   "window.system_usage": () => float("usage", "System Usage"),
@@ -329,7 +338,6 @@ function renderEdit() {
     render();
   };
   drawClips();
-  drawAutoLanes();
   drawSelection();
   applyFindHighlight();
   mmTime.paint(); mmTracks.paint();
@@ -890,7 +898,6 @@ function trackRows(grid) {
     if (t.hidden) { hidden.push(t); continue; }
     flush();
     out.push(trackRow(t, grid));
-    if (t.lanesOpen) out.push(...autoRows(t, grid));
   }
   flush();
   return out;
@@ -1254,9 +1261,11 @@ function rulerDown(e) {
 // Solo: a click plays this track (or group) alone; Shift-click adds it to, or takes it out
 // of, the soloed ones.
 const soloClick = (e, ids, src) => d("mix.solo", { tracks: ids, exclusive: !e.shiftKey }, src);
-const autoButton = (t) => h("span", { cls: "hb auto" + (t.lanesOpen ? " on" : "") + (writes(t) ? " armed" : ""),
-  title: writes(t) ? `Automation is in ${t.mixer.automation.toLowerCase()}: fader moves are recorded` : "Show or hide the automation lane",
-  onclick: (e) => { e.stopPropagation(); d("track.automation_lanes", { tracks: [t.id] }, "track header"); } }, "Auto");
+const hasAuto = (t) => Object.values(t.auto || {}).some((p) => p.length);
+const autoShown = (t) => V.bottom === "automation" && autoTrack()?.id === t.id; // follows the selection
+const autoButton = (t) => h("span", { cls: "hb auto" + (autoShown(t) ? " on" : "") + (writes(t) ? " armed" : "") + (hasAuto(t) ? " has" : ""),
+  title: writes(t) ? `Automation is in ${t.mixer.automation.toLowerCase()}: fader moves are recorded` : "Show or hide the automation editor" + (hasAuto(t) ? " (this track has automation)" : ""),
+  onclick: (e) => { e.stopPropagation(); d("demo.automation_editor", { track: t.id }, "track header"); } }, "Auto");
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
   // A folder's Solo and Mute act on all its tracks; with its Mix link, so do a member's.
@@ -1284,6 +1293,7 @@ function trackMenu(e, t) {
   const run = (label, id, p = {}) => ({ label, on: false, run: () => d(id, { tracks: ids, ...p }, "track menu") });
   popup([run((t.frozen ? "Unfreeze" : "Freeze") + n, "track.freeze", { value: !t.frozen }),
     ids.length > 1 ? null : { label: "Rename…", on: false, run: () => valueBox("track name", t.name, (v) => d("track.rename", { track: t.id, name: v.trim() }, "track menu")) },
+    ids.length > 1 ? null : { label: "Automation", on: false, run: () => d("demo.automation_editor", { track: t.id }, "track menu") },
     run("Duplicate" + n, "track.duplicate"), run("Hide" + n, "track.hide", { hidden: true }), run("Delete" + n, "track.delete")].filter(Boolean), e.clientX, e.clientY, 0);
 }
 const nextAuto = (m) => AUTO[(AUTO.indexOf(m) + 1) % AUTO.length].toLowerCase();
@@ -1369,7 +1379,10 @@ function drawClips() {
   document.querySelectorAll(".clip").forEach((el) => {
     const t = S.session.tracks.find((x) => x.id === +el.dataset.track), c = t.clips.find((x) => x.id === +el.dataset.clip);
     if (c.kind !== "Midi") addGainCurve(el, t, c);
-    const cv = el.querySelector("canvas"), w = Math.max(1, el.clientWidth), ht = el.clientHeight;
+    paintClip(el.querySelector("canvas"), t, c, Math.max(1, el.clientWidth), el.clientHeight);
+  });
+}
+function paintClip(cv, t, c, w, ht) {
     cv.width = w; cv.height = ht;
     const g = cv.getContext("2d");
     g.fillStyle = g.strokeStyle = rgb(t.color.map((v) => Math.min(255, v + 40)));
@@ -1388,7 +1401,6 @@ function drawClips() {
         g.fillRect(x, mid - a, 1, Math.max(1, a * 2));
       }
     }
-  });
 }
 
 // ---------------- bottom dock ----------------
@@ -1420,9 +1432,10 @@ function renderBottom() {
   if (!V.bottom) return;
   el.style.height = V.bottomH && V.window !== "mix" ? clampBottom(V.bottomH) + "px" : "";
   const split = h("div", { cls: "split", title: "Drag to resize, double-click to reset", onmousedown: splitDown });
-  const title = { midi: "MIDI Editor", memory: "Memory Locations", history: "Undo History", files: "Files" }[V.bottom];
+  const title = { automation: "Automation", midi: "MIDI Editor", memory: "Memory Locations", history: "Undo History", files: "Files" }[V.bottom];
   let tools, content;
-  if (V.bottom === "midi") {
+  if (V.bottom === "automation") content = autoBox();
+  else if (V.bottom === "midi") {
     const [t, c] = midiClip() || [midiTrack(), null];
     const b = (label, id, p) => tbtn(label, id, p, false, "", id);
     content = rollBox();
@@ -1450,12 +1463,14 @@ function renderBottom() {
       ...S.undo.map((u, i) => h("tr", { cls: i === S.undo.length - 1 ? "cur" : "" }, h("td", {}, String(i + 1)), h("td", {}, u.label))),
       ...[...S.redo].reverse().map((u) => h("tr", { cls: "undone" }, h("td", {}, "–"), h("td", {}, u.label))));
   }
-  el.classList.toggle("midi", V.bottom === "midi");
-  // The MIDI Editor has one row (tab, clip, actions); the other panels a tab row and a tool row.
-  const row = V.bottom === "midi" ? [h("div", { cls: "docrow mtools" }, h("div", { cls: "doctab" }, title), ...midiBar())]
+  const bar = { midi: midiBar, automation: autoBar }[V.bottom];
+  el.classList.toggle("midi", !!bar);
+  // The editors have one row (tab, what is shown, actions); the other panels a tab row and a tool row.
+  const row = bar ? [h("div", { cls: "docrow mtools" }, h("div", { cls: "doctab" }, title), ...bar())]
     : [h("div", { cls: "docrow" }, h("div", { cls: "doctab" }, title)), h("div", { cls: "mtools" }, ...tools)];
   el.replaceChildren(split, ...row, h("div", { cls: "content" }, content));
   if (V.bottom === "midi") drawRoll();
+  if (V.bottom === "automation") drawAutoEditor();
 }
 // ---- Curves without a tool: clip gain lines and automation lanes ----
 // Points {t, v, c}: t in samples, v in the curve's unit, c the bend of the segment to the
@@ -1552,26 +1567,71 @@ function addGainCurve(el, t, c) {
     toX: (tt) => tt / S.view.samplesPerPx, toT: (x) => Math.round(Math.min(c.length, Math.max(0, x * S.view.samplesPerPx))), t0: 0, t1: c.length,
     commit: (pts, label) => d("clip.gain_set", { clip: c.id, points: pts, label }, "clip gain") });
 }
-// Automation lanes under a track ("A" on its header): Volume and Pan.
-// One lane under the track, with the parameter, the mode and a bypass on its head.
+// ---- Automation editor: one large curve in the bottom panel ----
+// Its time axis is the timeline's (same left edge, width, scroll and zoom). It follows the
+// track selection, and shows the track's clips faintly behind the curve.
 const LANE_PARAM = new Map(); // track id -> shown parameter
-function autoRows(t, grid) {
-  const param = LANE_PARAM.get(t.id) || "volume", k = CURVES[param], off = t.mixer.automation === "Off";
-  const def = param === "volume" ? t.mixer.volume : param === "pan" ? Math.round((t.mixer.pan[0] || 0) * 100) : +!!t.mixer.mute;
-  const lane = h("div", { cls: "lane auto-lane" + (off ? " bypassed" : "") }, ...grid.map((g) => g.cloneNode()));
-  lane._make = () => {
-    const pts = (t.auto && t.auto[param]) || [];
-    const cv = makeCurve({ host: lane, kind: param, pts, def, top: 4, h: lane.clientHeight - 8, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
-      t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param, points: param === "mute" ? p.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : p, label }, "automation lane") });
-    lane.onmousedown = (e) => { if (e.button !== 0) return; const r = lane.getBoundingClientRect(), x = e.clientX - r.left, yy = e.clientY - r.top; cv.down(e, x, yy, cv.hit(x, yy)); };
-    lane.onmousemove = (e) => { const r = lane.getBoundingClientRect(), hh = cv.hit(e.clientX - r.left, e.clientY - r.top); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
-  };
-  return [h("div", { cls: "auto-row" }, h("div", { cls: "auto-head" },
-    h("span", { cls: "dd", title: `Parameter (now ${def}${k.unit})`, onclick: (ev) => choose(ev, ["volume", "pan", "mute"], param, (v) => { LANE_PARAM.set(t.id, v); render(); }, (v) => CURVES[v].name) }, k.name),
-    h("span", { cls: "dd" + (writes(t) ? " armed" : " green"), title: "Automation mode", onclick: (ev) => choose(ev, AUTO, t.mixer.automation, (v) => setAuto(t, v, "automation lane"), (v) => v.toLowerCase()) }, off ? "read" : t.mixer.automation.toLowerCase()),
-    h("span", { cls: "hb bypass" + (off ? " on" : ""), title: "Bypass automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation lane") }, "⏻")), lane)];
+const PARAMS = ["volume", "pan", "mute"];
+const TICKS = { volume: [[12, "+12 dB"], [0, "0 dB"], [-12, "-12"], [-24, "-24"], [-36, "-36"], [-48, "-48"], [-60, "-60"]],
+  pan: [[100, "100 R"], [50, "50"], [0, "C"], [-50, "50"], [-100, "100 L"]], mute: [[1, "muted"], [0, "playing"]] };
+const AE_PAD = 10; // px above and below the curve's range
+function autoTrack() {
+  const sel = S.edit.selectedTracks, all = S.session.tracks;
+  if (!sel.has(V.autoTrack) && sel.size) V.autoTrack = [...sel][0];
+  return all.find((t) => t.id === V.autoTrack) || all[0];
 }
-const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane").forEach((l) => l._make && l._make());
+const autoParam = (t) => LANE_PARAM.get(t.id) || "volume";
+function autoBar() {
+  const t = autoTrack();
+  if (!t) return [];
+  const param = autoParam(t), off = t.mixer.automation === "Off";
+  return [h("span", { cls: "info" }, h("i", { cls: "swatch", style: { background: rgb(t.color) } }), t.name),
+    ...PARAMS.map((p) => h("button", { cls: "tbtn param" + (p === param ? " on" : "") + ((t.auto?.[p] || []).length ? " has" : ""), onclick: () => { LANE_PARAM.set(t.id, p); render(); } }, CURVES[p].name)),
+    h("button", { cls: "tbtn" + (writes(t) ? " armed" : ""), title: "Automation mode", onmousedown: (e) => e.stopPropagation(),
+      onclick: (e) => { e.stopPropagation(); choose(e, AUTO, t.mixer.automation, (v) => setAuto(t, v, "automation editor"), (v) => v.toLowerCase()); } }, (off ? "read" : t.mixer.automation.toLowerCase()) + " ▾"),
+    h("button", { cls: "tbtn bypass" + (off ? " on" : ""), title: "Bypass automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation editor") }, "⏻ Bypass")];
+}
+const autoY = (k, v) => `calc(${AE_PAD}px + (100% - ${AE_PAD * 2}px) * ${(k.hi - v) / (k.hi - k.lo)})`;
+function autoBox() {
+  const t = autoTrack();
+  if (!t) return h("div", {});
+  const param = autoParam(t), k = CURVES[param];
+  return h("div", { cls: "autoed" + (t.mixer.automation === "Off" ? " bypassed" : "") },
+    h("div", { cls: "ae-scale" }, ...TICKS[param].map(([v, label]) => h("span", { style: { top: autoY(k, v) } }, label))),
+    h("div", { cls: "lane auto-lane" }, ...TICKS[param].map(([v]) => h("div", { cls: "ae-line" + (v === 0 ? " zero" : ""), style: { top: autoY(k, v) } }))));
+}
+// Runs once the panel is in the page: it needs the ruler's place and the lane's size.
+function drawAutoEditor() {
+  const box = $("#bottom .autoed"), ruler = $(".ruler-lanes"), t = autoTrack();
+  if (!box || !ruler || !t) return;
+  const r = ruler.getBoundingClientRect();
+  box.style.gridTemplateColumns = `${r.left - box.getBoundingClientRect().left}px ${r.width}px 1fr`;
+  const lane = box.querySelector(".auto-lane"), param = autoParam(t), sel = S.edit.selection, spp = S.view.samplesPerPx;
+  lane.append(...[...document.querySelectorAll("#tracks-scroll .gridline")].slice(0, 400).filter((g, i, all) => all.findIndex((x) => x.style.left === g.style.left) === i).map((g) => g.cloneNode()));
+  if (sel.end > sel.start) lane.append(h("div", { cls: "selrange", style: { left: sx(sel.start) + "px", width: (sel.end - sel.start) / spp + "px" } }));
+  for (const c of t.clips || []) {
+    const cv = h("canvas"), w = c.length / spp;
+    lane.append(h("div", { cls: "ghost", style: { left: sx(c.start) + "px", width: w + "px" } }, h("span", {}, c.name), cv));
+    if (sx(c.start) < r.width && sx(c.start) + w > 0) paintClip(cv, t, c, Math.max(1, Math.min(16000, Math.round(w))), cv.clientHeight || lane.clientHeight);
+  }
+  lane.append(h("div", { cls: "playhead", style: { left: sx(S.transport.playhead) + "px", display: S.transport.playing ? "" : "none" } }));
+  const def = param === "volume" ? t.mixer.volume : param === "pan" ? Math.round((t.mixer.pan[0] || 0) * 100) : +!!t.mixer.mute;
+  const cv = makeCurve({ host: lane, kind: param, pts: (t.auto && t.auto[param]) || [], def, top: AE_PAD, h: lane.clientHeight - AE_PAD * 2, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
+    t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param, points: param === "mute" ? p.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : p, label }, "automation editor") });
+  const at = (e) => { const b = lane.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  lane.onmousedown = (e) => {
+    if (e.button !== 0) return;
+    if (e.altKey && !cv.hit(...at(e))) return scrub(e, "Alt-drag on automation"); // Alt-click a point deletes it
+    cv.down(e, ...at(e), cv.hit(...at(e)));
+  };
+  lane.onmousemove = (e) => { const hh = cv.hit(...at(e)); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
+  box.onwheel = (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) return zoomAround(e.clientX, Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002)), "wheel");
+    V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * (e.deltaMode ? 20 : 1) * spp);
+    render();
+  };
+}
 
 // ---- MIDI Editor without tools ----
 // Click on empty space adds a note when no note is selected (with a selection, the click
@@ -2167,7 +2227,7 @@ function renderChanges() {
       h("span", { cls: "ch-area" }, c.area), h("b", {}, c.title), h("div", { cls: "ch-detail" }, c.detail), c.reason && h("div", { cls: "ch-reason" }, h("i", {}, "Reason: "), c.reason)))));
 }
 function renderTabs() {
-  const tabs = [["midi", "MIDI EDITOR", "window.midi_editor"], ["memory", "MEMORY LOCATIONS", "window.memory_locations"], ["history", "UNDO HISTORY", "window.undo_history"], ["files", "FILES", "demo.files_tab"]];
+  const tabs = [["midi", "MIDI EDITOR", "window.midi_editor"], ["automation", "AUTOMATION", "demo.automation_editor"], ["memory", "MEMORY LOCATIONS", "window.memory_locations"], ["history", "UNDO HISTORY", "window.undo_history"], ["files", "FILES", "demo.files_tab"]];
   $("#tabs").replaceChildren(...tabs.map(([k, l, id]) => h("span", { cls: "tab" + (V.bottom === k && V.window === "edit" ? " on" : ""), onclick: () => d(id, {}, "dock tabs") }, l)));
   $("#status").replaceChildren(`${S.session.name} · ${S.session.sampleRate} Hz · 24-bit · ${S.session.tracks.length} tracks · UI demo, no audio`,
     h("span", { cls: "spacer" }), h("span", { cls: "dbg-toggle", onclick: () => d("demo.changes.toggle", {}, "status bar") }, `Changes (${(window.SC_CHANGES || []).length}) (Ctrl+Shift+D)`),
