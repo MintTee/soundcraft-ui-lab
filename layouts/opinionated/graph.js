@@ -52,7 +52,7 @@ function openNode(n) {
 }
 
 // ---------------- rows: nodes in line touch, without a cable ----------------
-const snapped = (c) => !c.param && !c.branch && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.soundIn(c.to).length === 1;
+const snapped = (c) => !c.param && !c.branch && !c.mute && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.soundIn(c.to).length === 1;
 const nextOf = (id) => { const c = M.mainOut(id); return c && snapped(c) ? c.to : null; };
 const rowFrom = (id) => { const ids = [id]; for (let x = nextOf(id); x !== null; x = nextOf(x)) ids.push(x); return ids; };
 function rows() {
@@ -64,13 +64,12 @@ function rows() {
 const stop = { onmousedown: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation() };
 const btn = (cls, text, on, title, click) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title, ...stop, onclick: click }, text);
 const SOLO = "Solo: only what passes through here. Shift-click: add to the soloed ones";
+// Solo and Mute on tracks and buses (the Master only mutes); bypass on every other node.
 const smbOf = (n) => {
-  const t = M.trackOf(n), acts = M.TYPES[n.type].acts;
-  return [
-    btn("solo", "S", M.soloed(n), SOLO, (e) => (t ? soloClick(e, linked(t), "node") : d("graph.solo", { node: n.id, exclusive: !e.shiftKey }, "node"))),
-    btn("mute", "M", M.muted(n), "Mute", () => (t ? d("mix.mute", { tracks: linked(t) }, "node") : d("graph.mute", { node: n.id }, "node"))),
-    acts ? btn("byp", "B", n.activity === 0, "Bypass: activity 0 %. Shift-click: every node", (e) => d("graph.bypass", { nodes: e.shiftKey ? gr().nodes.map((x) => x.id) : [n.id], value: n.activity !== 0 }, "node")) : null,
-  ];
+  const t = M.trackOf(n);
+  if (!t) return [btn("byp", "B", n.activity === 0, "Bypass: activity 0 %. Shift-click: every node", (e) => d("graph.bypass", { nodes: e.shiftKey ? gr().nodes.map((x) => x.id) : [n.id], value: n.activity !== 0 }, "node"))];
+  return [n.type === "master" ? null : btn("solo", "S", M.soloed(n), SOLO, (e) => soloClick(e, linked(t), "node")),
+    btn("mute", "M", M.muted(n), "Mute", () => d("mix.mute", { tracks: linked(t) }, "node"))];
 };
 // Every parameter on screen is a .gparam: something a cable can start at or end on.
 function pill(n, p, cls) {
@@ -304,9 +303,9 @@ function drawCables() {
     const from = M.node(c.from), to = M.node(c.to), shape = shapes[i];
     const kind = !c.param ? (to.type === "envelope" ? "gkey" : "gwire") : "gctl" + (c.fromParam ? " link" : from.type === "envelope" ? " env" : "");
     const dim = !lit(c);
-    const line = path(shape, null, { class: kind + (dim ? " dim" : ""), "data-src": c.from, "stroke-width": 2.5 });
-    if (!dim && !c.param && to.type !== "envelope") path(shape, null, { class: "gpulse" });
-    const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + c.fromParam : ""} → ${M.label(to)}${c.param ? " " + c.param : ""} · double-click: remove`,
+    const line = path(shape, null, { class: kind + (dim ? " dim" : "") + (c.mute ? " muted" : ""), "data-src": c.from, "stroke-width": 2.5 });
+    if (!dim && !c.mute && !c.param && to.type !== "envelope") path(shape, null, { class: "gpulse" });
+    const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + c.fromParam : ""} → ${M.label(to)}${c.param ? " " + c.param : ""}${c.mute ? " (muted)" : ""} · right-click: more`,
       () => d("graph.disconnect", { cable: c.id }, "cable double-click"), (e) => cableMenu(e, c));
     h2.dataset.cable = c.id;
     line.dataset.cable = c.id;
@@ -512,6 +511,7 @@ function paramMenu(e, n, p) {
 function cableMenu(e, c) {
   e.preventDefault(); e.stopPropagation();
   menu([
+    c.param ? null : item(c.mute ? "Unmute" : "Mute", () => d("graph.cable_mute", { cable: c.id }, "cable menu")),
     c.param ? null : { label: "Insert", items: addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu")) },
     item("Remove", () => d("graph.disconnect", { cable: c.id }, "cable menu")),
   ], e.clientX, e.clientY);
@@ -737,7 +737,7 @@ drawMeters = function () {
     const n = M.node(+x.dataset.node), p = x.dataset.param, v = M.value(n, p);
     if (p === "activity") x.firstChild.style.width = v + "%"; else x.querySelector("b").textContent = fmt(M.range(n, p)[2], v);
   }
-  document.querySelectorAll("#gwires :is(.gwire, .gkey, .gctl):not(.rubber, .dim)").forEach((p) => {
+  document.querySelectorAll("#gwires :is(.gwire, .gkey, .gctl):not(.rubber, .dim, .muted)").forEach((p) => {
     const v = live ? (p.classList.contains("gctl") ? M.envelope(+p.dataset.src) || 0 : levels.get(+p.dataset.src) || 0) : 0;
     p.classList.toggle("flow", v > 0.01);
     if (p.classList.contains("gwire")) p.style.stroke = v <= 0.01 ? "" : v > 1 ? "#ff4d4d" : `hsl(140 ${40 + 50 * v}% ${30 + 40 * v}%)`;

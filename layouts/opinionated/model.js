@@ -39,8 +39,9 @@ const Mixer = (() => {
   const range = (n, param) => RANGES[param] || [0, 100, ""];
   const params = (n) => [...(TYPES[n.type].acts ? ["activity"] : []), ...Object.keys(n.params)];
   const label = (n) => trackOf(n)?.name || n.name;
-  const muted = (n) => !!(trackOf(n) ? trackOf(n).mixer.mute : n.mute);
-  const soloed = (n) => !!(trackOf(n) ? trackOf(n).mixer.solo : n.solo);
+  // Mute and Solo belong to tracks and buses; every other node is bypassed instead.
+  const muted = (n) => !!trackOf(n)?.mixer.mute;
+  const soloed = (n) => !!trackOf(n)?.mixer.solo;
   function reaches(a, b, seen = new Set()) {
     if (a === b) return true;
     if (seen.has(a)) return false;
@@ -118,7 +119,7 @@ const Mixer = (() => {
       if (out.has(id)) return out.get(id);
       out.set(id, 0);
       const n = node(id), act = TYPES[n.type].acts ? value(n, "activity", at) / 100 : 1;
-      const port = (p) => Math.sqrt(soundIn(id).filter((c) => c.port === p && (n.type === "envelope" || open(c))).reduce((s, c) => s + visit(c.from) ** 2, 0));
+      const port = (p) => Math.sqrt(soundIn(id).filter((c) => c.port === p && !c.mute && (n.type === "envelope" || open(c))).reduce((s, c) => s + visit(c.from) ** 2, 0));
       let l;
       if (n.type === "track") l = source(trackOf(n));
       else if (n.type === "crossfader") { const k = value(n, "position", at) / 100 * act; l = port("a") * (1 - k) + port("b") * k; }
@@ -311,7 +312,6 @@ const Mixer = (() => {
   // ---------------- commands ----------------
   const fail = (note) => ({ ok: false, note });
   Core.extend(({ H, snapshot }) => {
-    const base = { ...H };
     const step = (label, edit) => { snapshot(label); return edit() || {}; };
     const several = (p) => p.nodes.map(node).filter(Boolean);
     function connect(p) {
@@ -439,15 +439,16 @@ const Mixer = (() => {
           return { value: on };
         });
       },
-      "graph.mute": (p) => { const n = node(p.node); return n ? step("Mute", () => { if (trackOf(n)) trackOf(n).mixer.mute = !muted(n); else n.mute = !n.mute; }) : fail("no such node"); },
-      // On a track or bus node this is the track's own solo.
+      "graph.mute": (p) => { const n = node(p.node), t = trackOf(n); return t ? step("Mute", () => { t.mixer.mute = !t.mixer.mute; }) : fail("only tracks and buses mute"); },
+      // A muted cable carries nothing; it keeps its place and the levels around it.
+      "graph.cable_mute": (p) => { const c = g().cables.find((x) => x.id === p.cable && !x.param); return c ? step("Mute Cable", () => { c.mute = !c.mute; return { muted: c.mute }; }) : fail("no such sound cable"); },
       "graph.solo": (p) => {
-        const n = node(p.node);
-        if (!n) return fail("no such node");
+        const n = node(p.node), t = trackOf(n);
+        if (!t) return fail("only tracks and buses solo");
         return step("Solo", () => {
           const on = !soloed(n) || (p.exclusive && g().nodes.some((x) => x !== n && soloed(x)));
-          if (p.exclusive) g().nodes.forEach((x) => { x.solo = false; if (trackOf(x)) trackOf(x).mixer.solo = false; });
-          if (trackOf(n)) trackOf(n).mixer.solo = on; else n.solo = on;
+          if (p.exclusive) g().nodes.forEach((x) => { if (trackOf(x)) trackOf(x).mixer.solo = false; });
+          t.mixer.solo = on;
         });
       },
       "graph.polarity": (p) => { const n = node(p.node); return n ? step("Polarity", () => { n.invert = !n.invert; }) : fail("no such node"); },
@@ -463,7 +464,6 @@ const Mixer = (() => {
         for (const r of new Set(tails)) { const { nodes, exit } = line(r.id), tail = nodes.at(-1) || r; if (exit) { exit.to = made.node; exit.port = "in"; } else cable(tail.id, made.node); }
         return made;
       },
-      "mix.solo": (p) => { const r = base["mix.solo"](p); if (p.exclusive && g()) g().nodes.forEach((n) => { n.solo = false; }); return r; },
       "chain.add": (p) => chain(p, "Add Block", (r, nodes, fader) => {
         const x = make(p.type, p.plugin);
         insertAfter(x, fader && nodes.at(-1) === fader ? nodes.at(-2) || r : nodes.at(-1) || r);
