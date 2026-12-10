@@ -133,7 +133,7 @@ const Core = (() => {
       const vis = state.session.tracks.filter((t) => !t.hidden);
       const [t0, c0] = items[0];
       let by = p.to !== undefined ? Math.round(p.to) - c0.start : Math.round(p.by || 0);
-      by = Math.max(by, -Math.min(...items.map(([, c]) => c.start)));
+      if (!p.cut) by = Math.max(by, -Math.min(...items.map(([, c]) => c.start))); // p.cut (demo only): trim at zero instead
       const shift = p.track !== undefined ? vis.indexOf(trackRefs({ tracks: [p.track] })[0]) - vis.indexOf(t0) : 0;
       const dest = items.map(([t, c]) => [t, c, vis[vis.indexOf(t) + shift]]);
       if (dest.some(([t, , to]) => !to || to.kind !== t.kind)) return { ok: false, note: "no track of the same kind there" };
@@ -142,9 +142,11 @@ const Core = (() => {
         c.start += by;
         if (to !== t) { t.clips.splice(t.clips.indexOf(c), 1); to.clips.push(c); }
       }
+      if (p.cut) for (const [, m, to] of dest) if (!cutAtZero(m)) to.clips.splice(to.clips.indexOf(m), 1);
       // The moved clips overwrite what they land on: covered clips go, the others are trimmed or split.
       let nextId = Math.max(0, ...state.session.tracks.flatMap((t) => t.clips.map((c) => c.id))) + 1;
       for (const [, m, to] of dest) {
+        if (!to.clips.includes(m)) continue; // cut away whole
         const a = m.start, b = m.start + m.length, out = [];
         for (const c of to.clips) {
           const ca = c.start, cb = c.start + c.length;

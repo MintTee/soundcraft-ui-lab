@@ -536,7 +536,7 @@ function laneDown(e, t, lane) {
   let scroller = $("#tracks-scroll");
   const view0 = [V.scrollX, scroller.scrollTop];
   let moved = false, by = 0, shift = 0, ok = true, restY = 0;
-  let insert = null, lastEv = null; // insert: {at, side, tracks} while Shift pushes
+  let insert = null, lastEv = null, cutHead = false; // cutHead: a plain drop loses its start // insert: {at, side, tracks} while Shift pushes
   let els = moving ? moving.map((id) => document.querySelector(`.clip[data-clip="${id}"]`)) : [];
   const first = moving ? Core.findClip(moving[0]) : null;
   dragging = true;
@@ -589,12 +589,12 @@ function laneDown(e, t, lane) {
           if (Math.abs(off) < zone && (!spot || Math.abs(off) < spot.off)) spot = { c, edge, side: off < 0 ? "start" : "end", off: Math.abs(off) };
         } else if (px >= l && px < r && (px - l < zone || r - px <= zone)) spot = px - l < zone ? { c, edge: c.start, side: "start" } : { c, edge: c.start + c.length, side: "end" };
       }
-      insert = null;
+      insert = null; cutHead = false;
       let note = "", room = null;
       const dest = moving.map((id) => vis[vis.indexOf(Core.findClip(id)[0]) + shift]);
       if (spot) {
         const { edge } = spot;
-        by = Math.max(spot.side === "start" ? edge - to : edge - from, -from);
+        by = spot.side === "start" ? edge - to : edge - from;
         note = `${spot.side === "start" ? "Before" : "After"} ${spot.c.name}`;
         if (SHIFT) {
           const tracks = withGroups(dest.map((t) => t.id));
@@ -604,15 +604,22 @@ function laneDown(e, t, lane) {
           note = room.cut ? `← Push all before · ⚠ ${Core.minSecs(room.cut)} cut at the start${room.gone ? `, ${room.gone} clip${room.gone > 1 ? "s" : ""} removed` : ""}`
             : !room.need ? "Room enough" : room.dir > 0 ? "Push all after →" : "← Push all before";
         }
+        const lost = -(from + by); // before a start with no room: the head is cut off
+        if (!SHIFT && lost > 0) {
+          const gone = moving.filter((id) => { const c = Core.findClip(id)[1]; return c.start + c.length + by <= 0; }).length;
+          cutHead = true;
+          note += ` · ⚠ ${Core.minSecs(lost)} cut at the start${gone ? `, ${gone} clip${gone > 1 ? "s" : ""} removed` : ""}`;
+        }
         note += " · ";
       }
       showInsert(insert, room, moving);
+      if (cutHead) for (const t of dest) document.querySelector(`#tracks-scroll .track[data-track="${t.id}"] .lane`)?.append(h("div", { cls: "cut-bar", style: { left: sx(0) + "px" } }));
       showCovered(ok && !insert ? moving.map((id, i) => ({ track: dest[i].id, c: Core.findClip(id)[1] })) : [], by, moving);
       els.forEach((el) => { el.style.transform = `translate(${by / S.view.samplesPerPx}px, ${dy}px)`; el.classList.toggle("bad", !ok); });
       els.forEach((el, i) => trimView(el, Core.findClip(moving[i])[1].start + by));
       lane.style.cursor = "grabbing";
       showPos(ev, note + posText(Math.max(0, from + by)), FREE ? "Snapping off" : "Ctrl: no snapping" + (spot && !SHIFT ? " · Shift: make room" : ""));
-      $("#postag").classList.toggle("warn", !!room?.cut);
+      $("#postag").classList.toggle("warn", cutHead || !!room?.cut);
     } else {
       const lo = Math.min(row0, row), hi = Math.max(row0, row);
       const a1 = snap(Math.min(at0, at)), b1 = snap(Math.max(at0, at));
@@ -643,7 +650,7 @@ function laneDown(e, t, lane) {
       if (by === 0 && shift === 0 && !insert?.tracks) return render();
       const dest = shift ? { track: vis[vis.indexOf(first[0]) + shift].id } : {};
       const r = insert ? d("edit.insert_clips", { clips: moving, ...insert, ...dest }, "timeline, Shift on a clip end")
-        : d("edit.move_clips", { clips: moving, by, ...dest }, "timeline");
+        : d("edit.move_clips", { clips: moving, by, ...dest, ...(cutHead ? { cut: true } : {}) }, "timeline");
       if (r.ok === false) return render();
       const spans = moving.map((id) => Core.findClip(id)).filter(Boolean); // a cut can remove one
       if (!spans.length) return;
