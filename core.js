@@ -1,0 +1,322 @@
+// Fake core: an in-memory session plus a command dispatcher. It stands in for SoundCraft's
+// engine (session model, transport, edit settings). No audio. The UI never changes this state
+// directly: it calls Core.dispatch(id, params, source), and re-renders when Core emits.
+"use strict";
+
+const Core = (() => {
+  const SR = SC_SESSION.sampleRate;
+  const ENGINE_IDS = new Set(SC_COMMAND_IDS.engine);
+  const UI_IDS = new Set(SC_COMMAND_IDS.ui);
+
+  const state = {
+    session: structuredClone(SC_SESSION),
+    edit: {
+      mode: SC_SESSION.edit.mode,          // Shuffle | Slip | Spot | Grid
+      tool: SC_SESSION.edit.tool,          // Zoom | Trim | Selector | Grabber | Scrubber | Pencil | Smart
+      gridOn: true,
+      grid: "1/16 note",
+      nudge: "0:01.000",
+      selectedTracks: new Set(SC_SESSION.edit.selectedTracks),
+      selectedClips: new Set(),
+      selection: { start: 443072, end: 443072 },
+    },
+    transport: { playing: false, recording: false, loop: false, countoff: false, playhead: 0 },
+    view: { samplesPerPx: 1816, scroll: 0, zoomPresets: [400, 900, 1816, 4000, 9000] },
+    undo: [],    // {label, before}
+    redo: [],
+    dirty: false,
+  };
+
+  const listeners = new Set();
+  const logListeners = new Set();
+  const emit = (kind = "all") => listeners.forEach((f) => f(kind));
+
+  // ---- time helpers (fixed tempo and meter, as in the demo session) ----
+  const samplesPerBeat = () => (SR * 60) / state.session.bpm;
+  const samplesPerBar = () => samplesPerBeat() * state.session.meter[0];
+  function barsBeats(s) {
+    const all = Math.round((s / samplesPerBeat()) * 960), per = state.session.meter[0];
+    const beat = Math.floor(all / 960);
+    const bar = Math.floor(beat / per) + 1;
+    const b = (beat % per) + 1;
+    const ticks = all % 960;
+    return { bar, beat: b, ticks };
+  }
+  function minSecs(s) {
+    const t = s / SR;
+    const m = Math.floor(t / 60);
+    return `${m}:${(t - m * 60).toFixed(3).padStart(6, "0")}`;
+  }
+  const sessionEnd = () => Math.max(...state.session.tracks.flatMap((t) => t.clips.map((c) => c.start + c.length)), 0);
+
+  // ---- tracks ----
+  function trackRefs(p) {
+    const tr = state.session.tracks;
+    if (!p || !p.tracks) return tr.filter((t) => state.edit.selectedTracks.has(t.id));
+    return p.tracks.map((r) => tr.find((t) => t.id === r || t.name === r)).filter(Boolean);
+  }
+  const findClip = (id) => state.session.tracks.flatMap((t) => t.clips.map((c) => [t, c])).find(([, c]) => c.id === id);
+
+  function snapshot(label) {
+    state.undo.push({ label, before: structuredClone(state.session) });
+    if (state.undo.length > 64) state.undo.shift();
+    state.redo = [];
+    state.dirty = true;
+  }
+
+  // ---- command handlers (ids follow SoundCraft's; see SC_COMMAND_IDS) ----
+  const H = {
+    "edit.mode": ({ mode }) => { state.edit.mode = cap(mode); return { mode: state.edit.mode }; },
+    "edit.tool": ({ tool }) => { state.edit.tool = cap(tool); return { tool: state.edit.tool }; },
+    "edit.snap_to_grid": ({ value } = {}) => { state.edit.gridOn = value ?? !state.edit.gridOn; return { value: state.edit.gridOn }; },
+    "edit.select": (p = {}) => {
+      if (p.tracks) state.edit.selectedTracks = new Set(trackRefs(p).map((t) => t.id));
+      if (p.clips) state.edit.selectedClips = new Set(p.clips);
+      if (p.start !== undefined) state.edit.selection = { start: p.start, end: p.end ?? p.start };
+      return { tracks: [...state.edit.selectedTracks], clips: [...state.edit.selectedClips] };
+    },
+    // {clips?, by?, to?, track?}: track is where the first clip's track goes; the others keep their distance.
+    "edit.move_clips": (p = {}) => {
+      const ids = p.clips ?? [...state.edit.selectedClips];
+      const items = ids.map(findClip).filter(Boolean);
+      if (!items.length) return { ok: false, note: "no clips" };
+      const vis = state.session.tracks.filter((t) => !t.hidden);
+      const [t0, c0] = items[0];
+      let by = p.to !== undefined ? Math.round(p.to) - c0.start : Math.round(p.by || 0);
+      by = Math.max(by, -Math.min(...items.map(([, c]) => c.start)));
+      const shift = p.track !== undefined ? vis.indexOf(trackRefs({ tracks: [p.track] })[0]) - vis.indexOf(t0) : 0;
+      const dest = items.map(([t, c]) => [t, c, vis[vis.indexOf(t) + shift]]);
+      if (dest.some(([t, , to]) => !to || to.kind !== t.kind)) return { ok: false, note: "no track of the same kind there" };
+      snapshot("Move Clips");
+      for (const [t, c, to] of dest) {
+        c.start += by;
+        if (to !== t) { t.clips.splice(t.clips.indexOf(c), 1); to.clips.push(c); }
+      }
+      // The moved clips overwrite what they land on: covered clips go, the others are trimmed or split.
+      let nextId = Math.max(0, ...state.session.tracks.flatMap((t) => t.clips.map((c) => c.id))) + 1;
+      for (const [, m, to] of dest) {
+        const a = m.start, b = m.start + m.length, out = [];
+        for (const c of to.clips) {
+          const ca = c.start, cb = c.start + c.length;
+          if (ids.includes(c.id) || cb <= a || ca >= b) { out.push(c); continue; }
+          if (ca < a) out.push({ ...structuredClone(c), length: a - ca });
+          if (cb > b) {
+            const r = structuredClone(c);
+            r.id = ca < a ? nextId++ : c.id;
+            if (r.offset !== undefined) r.offset += b - ca;
+            r.start = b; r.length = cb - b;
+            out.push(r);
+          }
+        }
+        to.clips = out;
+      }
+      dest.forEach(([, , to]) => to.clips.sort((a, b) => a.start - b.start));
+      return { clips: ids, by, track: dest[0][2].id };
+    },
+    // {clip, start?, end?}: new edges in samples.
+    "edit.trim_clip": (p = {}) => {
+      const [, c] = findClip(p.clip) || [];
+      if (!c) return { ok: false, note: "no such clip" };
+      const a = Math.round(p.start ?? c.start), b = Math.round(p.end ?? c.start + c.length);
+      if (a < 0 || b <= a) return { ok: false, note: "bad edges" };
+      snapshot("Trim Clip");
+      if (c.offset !== undefined) c.offset += a - c.start;
+      c.start = a; c.length = b - a;
+      return { clip: c.id, start: a, end: b };
+    },
+    // Demo only (no engine command yet): move the edge two touching clips share, as one undo step.
+    "edit.trim_junction": (p = {}) => {
+      const [, l] = findClip(p.left) || [], [, r] = findClip(p.right) || [];
+      if (!l || !r || l.start + l.length !== r.start) return { ok: false, note: "clips do not touch" };
+      const at = Math.round(p.at);
+      if (at <= l.start || at >= r.start + r.length) return { ok: false, note: "edge out of range" };
+      snapshot("Trim Clips");
+      const end = r.start + r.length;
+      if (r.offset !== undefined) r.offset += at - r.start;
+      l.length = at - l.start; r.start = at; r.length = end - at;
+      return { left: l.id, right: r.id, at };
+    },
+    "edit.select_none": () => { state.edit.selectedClips.clear(); return {}; },
+    "edit.select_all": () => {
+      state.edit.selectedClips = new Set(state.session.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+      state.edit.selection = { start: 0, end: sessionEnd() };
+      return { clips: state.edit.selectedClips.size };
+    },
+    "edit.undo": () => {
+      const u = state.undo.pop();
+      if (!u) return { ok: false, note: "nothing to undo" };
+      state.redo.push({ label: u.label, before: structuredClone(state.session) });
+      state.session = u.before;
+      return { undone: u.label };
+    },
+    "edit.redo": () => {
+      const r = state.redo.pop();
+      if (!r) return { ok: false, note: "nothing to redo" };
+      state.undo.push({ label: r.label, before: structuredClone(state.session) });
+      state.session = r.before;
+      return { redone: r.label };
+    },
+    "view.zoom_in": () => zoom(state.view.samplesPerPx / 1.5),
+    "view.zoom_out": () => zoom(state.view.samplesPerPx * 1.5),
+    "view.zoom_preset": ({ preset }) => zoom(state.view.zoomPresets[preset - 1]),
+    "view.zoom_fit": ({ width_px = 1000 } = {}) => zoom(sessionEnd() / width_px),
+    "view.zoom_to_selection": ({ width_px = 1000 } = {}) => {
+      const { start, end } = state.edit.selection;
+      return end > start ? zoom((end - start) / width_px) : { ok: false, note: "no selection" };
+    },
+    "view.grid": ({ value }) => { state.edit.grid = value; return { value }; },
+    "view.nudge": ({ value }) => { state.edit.nudge = value; return { value }; },
+
+    "transport.toggle": () => (state.transport.playing ? H["transport.stop"]() : H["transport.play"]()),
+    "transport.play": () => { state.transport.playing = true; startClock(); return { playing: true }; },
+    "transport.stop": () => { state.transport.playing = false; state.transport.recording = false; return { playing: false }; },
+    "transport.record": () => {
+      state.transport.recording = !state.transport.recording;
+      if (state.transport.recording && !state.transport.playing) H["transport.play"]();
+      return { recording: state.transport.recording };
+    },
+    "transport.rtz": () => locate(0),
+    "transport.go_to_end": () => locate(sessionEnd()),
+    "transport.rewind": ({ seconds = 1 } = {}) => locate(Math.max(0, state.transport.playhead - seconds * SR)),
+    "transport.fast_forward": ({ seconds = 1 } = {}) => locate(state.transport.playhead + seconds * SR),
+    "transport.locate": ({ at }) => locate(at),
+    "options.loop_playback": ({ value } = {}) => { state.transport.loop = value ?? !state.transport.loop; return { value: state.transport.loop }; },
+    "options.countoff": ({ value } = {}) => { state.transport.countoff = value ?? !state.transport.countoff; return { value: state.transport.countoff }; },
+
+    "mix.mute": (p) => flag(p, "mute", "Mute"),
+    "mix.solo": (p) => flag(p, "solo", "Solo"),
+    "mix.record_arm": (p) => flag(p, "arm", "Record Enable", false),
+    "mix.input_monitor": (p) => flag(p, "inputMon", "Input Monitoring", false),
+    "mix.volume": (p) => {
+      const ts = trackRefs(p);
+      if (!p.merge) snapshot("Volume");
+      ts.forEach((t) => { t.mixer.volume = clamp(p.db ?? t.mixer.volume + (p.delta_db || 0), -144, 12); });
+      return { db: ts[0]?.mixer.volume };
+    },
+    "mix.pan": (p) => {
+      const ts = trackRefs(p);
+      if (!p.merge) snapshot("Pan");
+      ts.forEach((t) => { t.mixer.pan[p.index || 0] = clamp(p.pan, -1, 1); });
+      return { pan: p.pan };
+    },
+    "mix.automation_mode": (p) => {
+      snapshot("Automation Mode");
+      trackRefs(p).forEach((t) => { t.mixer.automation = cap(p.mode); });
+      return { mode: p.mode };
+    },
+    "track.view": (p) => { trackRefs(p).forEach((t) => { t.view = p.view; }); return { view: p.view }; },
+    "track.hide": (p) => {
+      trackRefs(p).forEach((t) => { t.hidden = p.hidden ?? !t.hidden; });
+      return {};
+    },
+    "track.height": (p) => { trackRefs(p).forEach((t) => { t.height = cap(p.height); }); return { height: p.height }; },
+
+    "markers.recall": ({ number }) => {
+      const m = state.session.markers[number - 1];
+      if (!m) return { ok: false, note: "no such marker" };
+      state.edit.selection = { start: m.start, end: m.start };
+      return locate(m.start);
+    },
+    "markers.add": ({ name } = {}) => {
+      snapshot("New Memory Location");
+      const at = state.edit.selection.start;
+      const n = state.session.markers.length + 1;
+      state.session.markers.push({ id: 1000 + n, name: name || `Marker ${n}`, start: at });
+      state.session.markers.sort((a, b) => a.start - b.start);
+      return { number: n, at };
+    },
+
+    // MIDI editor toolbar (the app sends these through event.* commands)
+    "event.change_velocity": ({ delta }) => midiEdit("Change Velocity", (n) => { n[3] = clamp(n[3] + delta, 1, 127); }),
+    "event.quantize": () => midiEdit("Quantize", (n) => { n[1] = Math.round(n[1] / 240) * 240; }),
+    "event.change_duration": () => midiEdit("Legato", null, (notes) => {
+      notes.sort((a, b) => a[1] - b[1]);
+      notes.forEach((n) => {
+        const next = notes.find((m) => m[1] > n[1]);
+        if (next) n[2] = next[1] - n[1];
+      });
+    }),
+    "midi.reverse": () => midiEdit("Reverse Notes", null, (notes, clip) => {
+      const ticks = clip.length / samplesPerBeat() * 960;
+      notes.forEach((n) => { n[1] = Math.max(0, Math.round(ticks - n[1] - n[2])); });
+    }),
+    "midi.invert": () => midiEdit("Invert Pitches", null, (notes) => {
+      const lo = Math.min(...notes.map((n) => n[0])), hi = Math.max(...notes.map((n) => n[0]));
+      notes.forEach((n) => { n[0] = hi - (n[0] - lo); });
+    }),
+    "midi.double_length": () => midiEdit("Double Length", (n) => { n[2] *= 2; }),
+    "midi.halve_length": () => midiEdit("Halve Length", (n) => { n[2] = Math.max(30, Math.round(n[2] / 2)); }),
+  };
+
+  function midiEdit(label, each, all) {
+    const t = state.session.tracks.find((x) => state.edit.selectedTracks.has(x.id) && x.kind === "Instrument")
+      || state.session.tracks.find((x) => x.kind === "Instrument");
+    const clip = t?.clips.find((c) => c.kind === "Midi");
+    if (!clip) return { ok: false, note: "no MIDI clip" };
+    snapshot(label);
+    if (each) clip.notes.forEach(each);
+    if (all) all(clip.notes, clip);
+    return { clip: clip.id, notes: clip.notes.length };
+  }
+
+  function flag(p, key, label, undoable = true) {
+    const ts = trackRefs(p);
+    if (!ts.length) return { ok: false, note: "no track" };
+    if (undoable) snapshot(label);
+    const v = p.value ?? !ts[0].mixer[key];
+    ts.forEach((t) => { t.mixer[key] = v; });
+    return { tracks: ts.map((t) => t.name), value: v };
+  }
+  function zoom(spp) { state.view.samplesPerPx = clamp(spp, 20, 40000); return { samples_per_px: Math.round(state.view.samplesPerPx) }; }
+  function locate(at) { state.transport.playhead = Math.max(0, Math.round(at)); return { at: state.transport.playhead }; }
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const cap = (s) => String(s).replace(/(^|\/)\w/g, (m) => m.toUpperCase());
+
+  // Fake clock: moves the playhead only. No audio.
+  let last = 0;
+  function startClock() {
+    last = performance.now();
+    const step = (now) => {
+      if (!state.transport.playing) return;
+      state.transport.playhead += ((now - last) / 1000) * SR;
+      last = now;
+      const { start, end } = state.edit.selection;
+      if (state.transport.loop && end > start && state.transport.playhead > end) state.transport.playhead = start;
+      if (state.transport.playhead > sessionEnd() + SR * 2) state.transport.playing = false;
+      emit(state.transport.playing ? "tick" : "all");
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // ---- dispatch: the only door into the core (and the debug log) ----
+  // UI-layer handlers are registered by ui.js with Core.registerUi.
+  const UIH = {};
+  function layerOf(id) {
+    if (ENGINE_IDS.has(id)) return "engine";
+    if (UI_IDS.has(id)) return "ui";
+    return "demo";
+  }
+  function dispatch(id, params = {}, source = "ui") {
+    let result;
+    const h = H[id] || UIH[id];
+    try {
+      result = h ? h(params) ?? {} : { ok: false, note: "not mocked in demo" };
+    } catch (e) {
+      result = { ok: false, error: String(e) };
+    }
+    const entry = { time: new Date(), source, id, params, result, layer: layerOf(id), handled: !!h, by: H[id] ? "core" : UIH[id] ? "ui" : "-" };
+    logListeners.forEach((f) => f(entry));
+    emit();
+    return result;
+  }
+
+  return {
+    state, SR, dispatch, emit,
+    on: (f) => listeners.add(f),
+    onLog: (f) => logListeners.add(f),
+    registerUi: (handlers) => Object.assign(UIH, handlers),
+    has: (id) => !!(H[id] || UIH[id]),
+    samplesPerBeat, samplesPerBar, barsBeats, minSecs, sessionEnd, findClip,
+  };
+})();

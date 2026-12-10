@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SoundCraft UI Demo</title>
+<style>
+/* Demo-only layout picker, outside the app's own styles. */
+.layout-pick { position: fixed; top: 4px; right: 8px; z-index: 200; display: flex; gap: 6px; align-items: center;
+  font: 11px system-ui, sans-serif; color: #cfd6de; background: #101418ee; border: 1px solid #3d7fd0; border-radius: 4px; padding: 2px 6px; }
+.layout-pick select { font: inherit; background: #1b2026; color: inherit; border: 1px solid #3a424c; border-radius: 3px; }
+.layout-pick .ro { color: #e0b050; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="menubar" id="menubar"></div>
+  <div class="toolbar" id="toolbar"></div>
+  <div class="main" id="main">
+    <div class="dock" id="left"></div>
+    <div class="centercol"><div class="edit" id="center"></div><div class="bottom" id="bottom"></div></div>
+    <div class="dock right" id="right"></div>
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div class="status" id="status"></div>
+</div>
+<div id="floats"></div>
+<div class="debug" id="debug">
+  <div class="dh" id="debug-head"><b>Debug · calls</b>
+    <span class="i">engine</span><span class="s">ui</span><span class="n">demo-only</span>
+    <span style="flex:1"></span>
+    <label><input type="checkbox" id="dbg-pause">pause</label>
+    <button id="dbg-clear">Clear</button><button id="dbg-close">×</button>
+  </div>
+  <div class="dl" id="debug-log"></div>
+</div>
+<script src="data.js"></script>
+<script src="core.js"></script>
+<div class="layout-pick" id="layout-pick"><label for="layout-sel">Layout</label><select id="layout-sel"></select><span class="ro" id="layout-ro"></span></div>
+<script src="layouts/layouts.js"></script>
+<script>
+// Pick the layout: ?layout=<id>, else the last one used, else the first draft.
+(() => {
+  const L = window.SC_LAYOUTS, ids = L.map((l) => l.id);
+  let saved = null;
+  try { saved = localStorage.getItem("sc-demo-layout"); } catch (e) {}
+  const want = new URLSearchParams(location.search).get("layout") || saved;
+  const id = ids.includes(want) ? want : (ids.find((i) => i !== "baseline") || ids[0]);
+  try { localStorage.setItem("sc-demo-layout", id); } catch (e) {}
+  const sel = document.getElementById("layout-sel");
+  for (const l of L) sel.add(new Option(l.name, l.id, false, l.id === id));
+  sel.onchange = () => { location.search = "?layout=" + encodeURIComponent(sel.value); };
+  document.getElementById("layout-ro").textContent = id === "baseline" ? "read-only reference" : "";
+  document.title = "SoundCraft UI Demo · " + L[ids.indexOf(id)].name;
+  const css = document.createElement("link");
+  css.rel = "stylesheet"; css.href = `layouts/${id}/styles.css`;
+  document.head.appendChild(css);
+  const js = document.createElement("script");
+  js.src = `layouts/${id}/ui.js`; js.async = false;
+  document.body.appendChild(js);
+})();
+</script>
+</body>
+</html>
