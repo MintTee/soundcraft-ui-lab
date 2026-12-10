@@ -3,7 +3,21 @@
 // several inputs. Frames are the Edit window's groups (folders): linked controls, no sound. Loaded after ui.js, whose renderMix, renderBottom,
 // renderTabs and drawMeters it replaces.
 
-const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true, sum: false, allSends: false }; // UI state: not in the session, not undoable
+const G = { pos: {}, zoom: 1, pan: { x: 24, y: 44 }, fit: true, sum: false, allSends: false, open: new Set() };
+// Demo parameters per block, with the value they rest at.
+const PARAMS = { Comp: { Threshold: -18, Ratio: 4, Makeup: 0 }, EQ7: { "Low gain": 0, "3 kHz gain": 0, "High gain": 0 }, Gate: { Threshold: -40 },
+  Chorus: { Depth: 40, Mix: 50 }, Reverb: { Decay: 2.4, Mix: 30 }, Plate: { Decay: 1.8, Mix: 100 }, Delay: { Feedback: 30, Mix: 100 }, Saturator: { Drive: 6 },
+  gain: { Level: 0 }, pan: { Position: 0 } };
+const KEYED = new Set(["Comp", "Gate", "Limiter"]); // plug-ins with a sidechain input
+const SPEEDS = { Fast: [0.9, 0.25], Medium: [0.6, 0.1], Slow: [0.3, 0.04] }; // attack, release per frame
+const paramsOf = (b) => PARAMS[b.type === "plugin" ? b.plugin : b.type] || { Mix: 100 };
+const keyed = (b) => b.type === "plugin" && KEYED.has(b.plugin);
+// Followers with their live links: tracks and blocks may have been deleted.
+const followers = () => (S.session.mods || []).filter((f) => byId(f.source)).map((f) => ({ f, links: f.targets.map((x, i) => {
+  const t = byId(x.track), b = t && Core.chainOf(t).find((y) => y.id === x.block);
+  return b && mixTracks().includes(t) ? { ...x, i, t, b } : null;
+}).filter(Boolean) }));
+const ENV = new Map(); // follower id -> its level now // UI state: not in the session, not undoable
 const PLUGS = ["EQ7", "Comp", "Gate", "DeEsser", "Reverb", "Delay", "Saturator", "Limiter"];
 const MAIN_OUT = "Out 1-2";
 
@@ -44,7 +58,7 @@ renderMix = function () {
   const world = h("div", { cls: "gworld", id: "gworld" });
   const wires = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   wires.setAttribute("class", "gwires"); wires.id = "gwires";
-  world.append(...mixTracks().map(node), wires);
+  world.append(...mixTracks().map(node), ...followers().map(followerNode), wires);
   const tbtnG = (label, title, run, on) => h("button", { cls: "tbtn" + (on ? " on" : ""), title, onmousedown: (e) => e.stopPropagation(), onclick: run }, label);
   const W = word()[0].toUpperCase() + word().slice(1);
   el.replaceChildren(world, h("div", { cls: "gbar" },
@@ -53,7 +67,7 @@ renderMix = function () {
     tbtnG("Tidy", "Place every node automatically again (T)", () => d("demo.graph_tidy", {}, "mix graph button")),
     tbtnG("All sends", "Show every send cable, not only those of the hovered or selected node", () => d("demo.graph_sends", {}, "mix graph button"), G.allSends),
     tbtnG(`Naming: ${W}`, "Call summing nodes Bus or Sum", () => d("demo.graph_naming", {}, "mix graph button")),
-    h("span", { cls: "ghint" }, `Cables carry sound; frames are groups · drag a track onto a ${word()} to route it, into a frame to group it · ● output, ◆ send`)));
+    h("span", { cls: "ghint" }, "Solid cables: sound. Dotted: control. Drag ● onto a compressor (sidechain) or any plug-in (follower) · click a plug-in: parameters")));
   layout(world);
   placeWorld();
   drawWires();
@@ -62,7 +76,7 @@ renderMix = function () {
   if (G.fit) requestAnimationFrame(() => { if (G.fit && V.window === "mix") { G.fit = false; fitGraph(); } });
 };
 function fitGraph() {
-  const nodes = [...document.querySelectorAll("#gworld > .gnode")];
+  const nodes = [...document.querySelectorAll("#gworld > .gnode, #gworld > .gfol")];
   if (!nodes.length) return;
   const w = Math.max(...nodes.map((n) => n.offsetLeft + n.offsetWidth)), t = Math.min(...nodes.map((n) => n.offsetTop)) - 18, b = Math.max(...nodes.map((n) => n.offsetTop + n.offsetHeight));
   const el = $("#center");
@@ -73,19 +87,39 @@ function fitGraph() {
 
 function node(t) {
   const sum = t.kind === "Aux" && membersOf(t).length > 0, bus = t.kind === "Aux" || t.kind === "Master";
-  const chip = (b) => h("span", { cls: "gchip " + b.type + (b.bypass ? " off" : ""), "data-block": b.id, title: "Drag to reorder or move to another track · double-click: open · right-click: more",
-    onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.name);
+  const chip = (b) => h("span", { cls: "gchip " + b.type + (b.bypass ? " off" : "") + (b.key && byId(b.key) ? " keyed" : ""), "data-block": b.id,
+    title: (b.key && byId(b.key) ? `Sidechain from ${byId(b.key).name} · ` : "") + "Click: parameters · drag: reorder or move · double-click: open · right-click: more",
+    onmousedown: (e) => chipDown(e, t, b), oncontextmenu: (e) => chipMenu(e, t, b) }, b.key && byId(b.key) ? h("i", { cls: "gkeyi" }, h("i", { "data-gr": b.key })) : null, b.name);
+  // Parameter pills: those a follower drives, and all of an opened block's.
+  const links = followers().flatMap(({ f, links }) => links.filter((x) => x.t === t).map((x) => ({ ...x, f })));
+  const pills = Core.chainOf(t).flatMap((b) => Object.entries(paramsOf(b)).map(([param, base]) => {
+    const on = links.filter((x) => x.b === b && x.param === param);
+    if (!on.length && !G.open.has(t.id + ":" + b.id)) return null;
+    return h("span", { cls: "gparam" + (on.length ? " driven" : ""), "data-block": b.id, "data-param": param, title: `${b.name} · ${param}` + (on.length ? " · right-click: amount, remove" : " · drop a cable here"),
+      oncontextmenu: (e) => (on.length ? linkMenu(e, on[0].f, on[0].i) : e.preventDefault()), onmousedown: (e) => e.stopPropagation() },
+      `${b.name} ${param} `, h("b", on.length ? { "data-val": on.map((x) => x.f.id + ":" + x.amount).join(","), "data-base": base } : {}, String(base)));
+  })).filter(Boolean);
   const port = (cls, title, down) => h("span", { cls, title, onmousedown: down });
   const hover = (on) => () => { G.hover = on ? t.id : null; showSends(); };
   return h("div", { cls: "gnode" + (bus ? " bus" : "") + (sum ? " sum" : "") + (selected(t) ? " sel" : "") + (t.mixer.mute ? " muted" : ""), "data-node": t.id,
     "data-id": t.id, "data-drop": bus ? t.id : null, onmousedown: (e) => nodeDown(e, t), onmouseenter: hover(true), onmouseleave: hover(false) },
-    h("div", { cls: "ghead", style: { borderColor: hex(t) } }, sum ? h("b", { cls: "gsigma", title: `Adds its inputs (${word()})` }, "Σ") : null, h("span", { cls: "gname" }, t.name),
+    h("div", { cls: "grow" }, h("div", { cls: "ghead", style: { borderColor: hex(t) } }, sum ? h("b", { cls: "gsigma", title: `Adds its inputs (${word()})` }, "Σ") : null, h("span", { cls: "gname" }, t.name),
       sum ? h("span", { cls: "gtag" }, word()) : null, t.mixer.solo ? h("b", { cls: "gsolo" }, "S") : null, t.mixer.mute ? h("b", { cls: "gmute" }, "M") : null,
       h("span", { cls: "gmeter", "data-g": t.id }, h("i"))),
     h("div", { cls: "gchain" }, ...Core.chainOf(t).map(chip),
-      h("span", { cls: "gadd", title: "Add a block", onmousedown: (e) => e.stopPropagation(), onclick: (e) => addMenu(e, t) }, "+")),
+      h("span", { cls: "gadd", title: "Add a block", onmousedown: (e) => e.stopPropagation(), onclick: (e) => addMenu(e, t) }, "+"))),
+    pills.length ? h("div", { cls: "gparams" }, ...pills) : null,
     t.kind === "Master" ? null : port("gout", `Output: drag to a ${word()} or to the Master. Drop on empty space: Master`, (e) => wireDown(e, t, "out")),
     t.kind === "Master" ? null : port("gsend" + (sendsOf(t).length ? " used" : ""), `Send: drag to a ${word()}`, (e) => wireDown(e, t, "send")));
+}
+
+// A follower: a track's level, turned into a control value for the parameters it is wired to.
+function followerNode({ f, links }) {
+  const src = byId(f.source);
+  return h("div", { cls: "gfol", "data-id": "f" + f.id, "data-fol": f.id, title: "Follower: drag its ● onto a parameter · right-click: speed, remove", onmousedown: (e) => followerDown(e, f), oncontextmenu: (e) => followerMenu(e, f) },
+    h("div", { cls: "grow" }, h("div", { cls: "ghead" }, h("span", { cls: "gname" }, "Follower"), h("span", { cls: "gtag" }, f.speed), h("span", { cls: "gmeter", "data-env": f.id }, h("i")))),
+    h("div", { cls: "gfsub" }, `of ${src.name} · ${links.length} link${links.length === 1 ? "" : "s"}`),
+    h("span", { cls: "gout", title: "Drag onto a parameter or a plug-in", onmousedown: (e) => wireDown(e, null, "mod", f) }));
 }
 
 // Columns by signal depth: tracks, then each level of sum, then the effect returns, then the
@@ -94,6 +128,7 @@ function node(t) {
 function layout(world) {
   const m = master(), all = mixTracks().filter((t) => t !== m);
   const el = (t) => world.querySelector(`:scope > [data-id="${t.id}"]`);
+  const fols = followers();
   const sumDepth = (t) => (membersOf(t).length ? 1 + Math.max(...membersOf(t).map(sumDepth)) : 0);
   const ret = 1 + Math.max(0, ...all.map(sumDepth));
   const depth = (t) => (membersOf(t).length ? sumDepth(t) : isReturn(t) ? ret : 0);
@@ -104,9 +139,13 @@ function layout(world) {
   const cols = [order.filter((t) => !isReturn(t))];
   for (let i = 1; i <= ret; i++) cols[i] = all.filter((t) => depth(t) === i);
   cols[ret + 1] = m ? [m] : [];
+  // Followers have their own column, after the tracks and level with their source, so that their
+  // cables run forwards to the sums.
+  const stand = new Map(fols.map(({ f }) => [{ id: "f" + f.id }, byId(f.source)]));
+  cols.splice(1, 0, [...stand.keys()]);
   const mid = new Map();
   const inputs = (t) => all.filter((x) => (t === m ? !parentOf(x) : parentOf(x) === t || sendsOf(x).some((y) => y.bus === t)));
-  const wanted = (t) => { const v = inputs(t).map((x) => mid.get(x.id)).filter((y) => y !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
+  const wanted = (t) => { if (stand.has(t)) return mid.get(stand.get(t).id) ?? 0; const v = inputs(t).map((x) => mid.get(x.id)).filter((y) => y !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
   let x = 0;
   cols.forEach((col, i) => {
     let y = 18, wide = 0, last = null;
@@ -173,12 +212,30 @@ function drawCables() {
       p.append(title);
     }
   }
+  // Sidechains (audio into a detector) and follower links (control).
+  for (const t of mixTracks()) for (const b of Core.chainOf(t)) {
+    const src = b.key && byId(b.key), chipEl = dropEl(t).querySelector(`.gchip[data-block="${b.id}"]`);
+    if (!src || !mixTracks().includes(src)) continue;
+    path(anchor(dropEl(src), "right"), anchor(chipEl, "left"), { class: "gkey", "data-a": src.id, "data-b": t.id });
+  }
+  for (const { f, links } of followers()) {
+    const fol = $(`#gworld .gfol[data-fol="${f.id}"]`);
+    if (!fol) continue;
+    path(anchor(dropEl(byId(f.source)), "right"), anchor(fol, "left"), { class: "gctl", "data-a": f.source });
+    for (const x of links) {
+      const pill = dropEl(x.t).querySelector(`.gparam[data-block="${x.b.id}"][data-param="${x.param}"]`);
+      const p = path(anchor(fol, "right"), anchor(pill, "left"), { class: "gctl link", "data-a": f.source, "data-b": x.t.id });
+      p.addEventListener("contextmenu", (e) => linkMenu(e, f, x.i));
+      p.addEventListener("mousedown", (e) => e.stopPropagation());
+    }
+  }
   showSends();
 }
 // Send cables cross everything: only those of the hovered or selected node show.
 function showSends() {
   const on = (id) => id === G.hover || S.edit.selectedTracks.has(id);
   document.querySelectorAll("#gwires .gwire.send").forEach((p) => p.classList.toggle("hot", G.allSends || on(+p.dataset.src) || on(+p.dataset.dst)));
+  document.querySelectorAll("#gwires :is(.gkey, .gctl)").forEach((p) => p.classList.toggle("hot", on(+p.dataset.a) || on(+p.dataset.b)));
 }
 // A group is framed around its neighbouring members, once for each cluster of them.
 function drawFrames(skip = []) {
@@ -270,22 +327,47 @@ function nodeDown(e, t) {
   });
 }
 // Drag from a port: "out" sets the output, "send" adds a send.
-function wireDown(e, t, kind) {
+function wireDown(e, t, kind, fol) {
   if (e.button !== 0) return;
   e.stopPropagation(); e.preventDefault(); closeMenus();
   const from = anchor(e.currentTarget, "right");
-  let target = null, wire = null, over = false;
+  let last = e;
+  let target = null, wire = null, over = false, control = null;
+  const marked = () => document.querySelectorAll("#gworld .aim").forEach((x) => x.classList.remove("aim"));
+  // A parameter, or a plug-in: what an output (sidechain, follower) or a follower may drive.
+  const aim = (ev) => {
+    for (const el of document.elementsFromPoint(ev.clientX, ev.clientY)) {
+      const hit = el.closest?.("#gworld .gparam, #gworld .gchip"), nodeEl = hit?.closest(".gnode");
+      if (!nodeEl) continue;
+      const to = byId(+nodeEl.dataset.node), b = Core.chainOf(to).find((x) => x.id === +hit.dataset.block);
+      return to === t ? null : { el: hit, to, b, param: hit.dataset.param };
+    }
+    return null;
+  };
   follow(e, (dx, dy, ev) => {
-    target = dropAt(ev, [t.id]);
+    control = kind === "send" ? null : aim(ev);
+    marked(); control?.el.classList.add("aim");
+    target = control || kind === "mod" ? null : dropAt(ev, [t.id]);
     if (kind === "send" && target?.kind === "Master") target = null;
     over = !!ev.target.closest?.("#center");
+    last = ev;
     wire?.remove();
-    wire = path(from, toWorld(ev.clientX, ev.clientY), { class: "gwire rubber", "stroke-width": 2 });
+    wire = path(from, toWorld(ev.clientX, ev.clientY), { class: kind === "mod" || (control && !keyed(control.b)) ? "gctl rubber" : "gwire rubber", "stroke-width": 2 });
     highlight(target);
-    showPos(ev, target ? `${kind === "send" ? "Send" : "Output"} → ${target.name}` : kind === "send" ? "Drop on a bus" : "→ Master", "Escape cancels");
+    const what = control ? (control.param ? `Follow → ${control.b.name} ${control.param}` : kind === "out" && keyed(control.b) ? `Sidechain → ${control.to.name} ${control.b.name}` : `Follow → a parameter of ${control.b.name}`)
+      : kind === "mod" ? "Drop on a parameter or a plug-in" : target ? `${kind === "send" ? "Send" : "Output"} → ${target.name}` : kind === "send" ? "Drop on a bus" : "→ Master";
+    showPos(ev, what, "Escape cancels");
   }, (ok, moved) => {
-    hidePos(); wire?.remove(); highlight(null);
+    hidePos(); wire?.remove(); highlight(null); marked();
     if (!ok || !moved) return;
+    if (control) {
+      const { to, b, param } = control, link = (p) => d("mod.connect", { ...(fol ? { follower: fol.id } : { source: t.id }), track: to.id, block: b.id, param: p }, "mix graph drag");
+      if (param) return link(param);
+      if (kind === "out" && keyed(b)) return d("mix.sidechain", { track: to.id, block: b.id, source: t.id }, "mix graph drag");
+      closeMenus(); openMenu = "dropdown";
+      return popup(Object.keys(paramsOf(b)).map((p) => ({ label: `${b.name} ${p}`, on: false, run: () => link(p) })), last.clientX, last.clientY, 0);
+    }
+    if (kind === "mod") return;
     if (kind === "send") { if (target) d("mix.send", { track: t.id, bus: target.id }, "mix graph drag"); return; }
     if (!target && !over) return;
     d("track.output", { tracks: [t.id], output: !target || target.kind === "Master" ? "main" : target.id }, "mix graph drag");
@@ -310,7 +392,12 @@ function chipDown(e, t, b) {
     showPos(ev, `${b.name} → ${byId(to.track).name}`, "Escape cancels");
   }, (ok, moved) => {
     hidePos(); mark.remove(); el.classList.remove("dragging");
-    if (!ok || !moved || !to) return;
+    if (ok && !moved) {
+      const k = t.id + ":" + b.id;
+      if (!G.open.delete(k)) G.open.add(k);
+      return render();
+    }
+    if (!ok || !to) return;
     if (to.track !== t.id) return d("chain.transfer", { from: t.id, block: b.id, track: to.track, index: to.index }, "mix graph drag");
     const i = t.chain.findIndex((x) => x.id === b.id), at = to.index > i ? to.index - 1 : to.index;
     if (at !== i) d("chain.move", { track: t.id, block: b.id, to: at }, "mix graph drag");
@@ -353,7 +440,30 @@ function addMenu(e, t) {
 function chipMenu(e, t, b) {
   e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
   const run = (label, id, p = {}) => ({ label, on: false, run: () => d(id, { track: t.id, block: b.id, ...p }, "mix graph menu") });
-  popup([run(b.bypass ? "Enable" : "Bypass", "chain.set", { bypass: !b.bypass }), run("Duplicate", "chain.duplicate"), run("Remove", "chain.remove")], e.clientX, e.clientY, 0);
+  const others = mixTracks().filter((x) => x !== t && x.kind !== "Master");
+  const from = (id, extra) => others.map((x) => ({ label: x.name, on: b.key === x.id && id === "mix.sidechain", run: () => d(id, { track: t.id, block: b.id, source: x.id, ...extra }, "mix graph menu") }));
+  popup([run(b.bypass ? "Enable" : "Bypass", "chain.set", { bypass: !b.bypass }), run("Duplicate", "chain.duplicate"), run("Remove", "chain.remove"),
+    keyed(b) ? { label: "Sidechain from", items: from("mix.sidechain") } : null,
+    keyed(b) && b.key ? run("Remove sidechain", "mix.sidechain", { source: null }) : null,
+    { label: "Follow a track", items: Object.keys(paramsOf(b)).map((param) => ({ label: param, items: from("mod.connect", { param }) })) }].filter(Boolean), e.clientX, e.clientY, 0);
+}
+function linkMenu(e, f, i) {
+  e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
+  const set = (amount) => d("mod.set", { follower: f.id, target: i, amount }, "follower link menu");
+  popup([...[-12, -6, -3, 3, 6, 12].map((v) => ({ label: `${v < 0 ? "Duck" : "Boost"} by ${Math.abs(v)}`, on: f.targets[i].amount === v, run: () => set(v) })),
+    { label: "Remove link", on: false, run: () => set(null) }], e.clientX, e.clientY, 0);
+}
+function followerMenu(e, f) {
+  e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
+  popup([...Object.keys(SPEEDS).map((speed) => ({ label: speed + " response", on: f.speed === speed, run: () => d("mod.set", { follower: f.id, speed }, "follower menu") })),
+    { label: "Remove follower", on: false, run: () => d("mod.remove", { follower: f.id }, "follower menu") }], e.clientX, e.clientY, 0);
+}
+function followerDown(e, f) {
+  if (e.button !== 0) return;
+  e.stopPropagation(); closeMenus();
+  const el = e.currentTarget, x = el.offsetLeft, y = el.offsetTop;
+  follow(e, (dx, dy) => { el.style.left = x + dx / G.zoom + "px"; el.style.top = y + dy / G.zoom + "px"; drawCables(); },
+    (ok, moved) => { if (!moved) return; if (ok) G.pos["f" + f.id] = { x: el.offsetLeft, y: el.offsetTop }; render(); });
 }
 function sendMenu(e, t, slot, bus) {
   e.preventDefault(); e.stopPropagation(); closeMenus(); openMenu = "dropdown";
@@ -610,6 +720,8 @@ function signal(t, levels) {
     }
     level = t.mixer.mute ? 0 : Math.sqrt(sum) * 0.72 * Math.min(1.3, 10 ** (t.mixer.volume / 40));
   } else level = trackLevel(t, S.transport.playhead);
+  // A keyed compressor ducks the track while its source sounds.
+  for (const b of Core.chainOf(t)) if (b.key && b.plugin === "Comp" && !b.bypass && byId(b.key)) level *= 1 - 0.65 * Math.min(1, signal(byId(b.key), levels));
   levels.set(t.id, level);
   return level;
 }
@@ -624,6 +736,19 @@ drawMeters = function () {
     HELD.set(key, shown);
     m.firstChild.style[m.classList.contains("gmeter") ? "width" : "height"] = Math.min(1, shown) * 100 + "%";
   });
+  // Gain reduction on keyed chips; follower envelopes and the values they move.
+  document.querySelectorAll("[data-gr]").forEach((x) => { x.style.height = (live ? Math.min(1, levels.get(+x.dataset.gr) || 0) * 100 : 0) + "%"; });
+  for (const { f } of followers()) {
+    const to = live ? Math.min(1, levels.get(f.source) || 0) : 0, now = ENV.get(f.id) || 0, [a, r] = SPEEDS[f.speed];
+    ENV.set(f.id, live ? now + (to - now) * (to > now ? a : r) : 0);
+    const m = $(`[data-env="${f.id}"]`);
+    if (m) m.firstChild.style.width = ENV.get(f.id) * 100 + "%";
+  }
+  document.querySelectorAll("[data-val]").forEach((x) => {
+    const moved = x.dataset.val.split(",").reduce((n, l) => { const [id, amount] = l.split(":").map(Number); return n + amount * (ENV.get(id) || 0); }, 0);
+    x.textContent = moved ? (+x.dataset.base + moved).toFixed(1) : x.dataset.base;
+  });
+  document.querySelectorAll("#gwires :is(.gkey, .gctl)").forEach((p) => p.classList.toggle("flow", live && (levels.get(+p.dataset.a) || 0) > 0.02));
   document.querySelectorAll("#gwires .gwire:not(.rubber)").forEach((p) => {
     const t = byId(+p.dataset.src), send = p.dataset.send === undefined ? null : t.mixer.sends[+p.dataset.send];
     const v = live ? (levels.get(t.id) || 0) * (send ? 10 ** (send.db / 40) : 1) : 0;
@@ -693,6 +818,11 @@ drawMeters = function () {
   // Groups are the Edit window's folders: linked controls, no sound.
   [["Kit", ["Kick", "Snare", "Hats", "Toms", "Overheads"]], ["Gtr pair", ["Gtr L", "Gtr R"]], ["Harmonies", ["Harm Hi", "Harm Lo"]]]
     .forEach(([name, list]) => Core.dispatch("track.move_to_new_folder", { tracks: list.map((n) => named(n)?.id ?? S.session.tracks.find((t) => t.name === n).id), name }, "demo setup"));
+  // A sidechain and a follower: the kick ducks the bass; the voice clears room in the guitars and synths.
+  const block = (name, plugin) => Core.chainOf(named2(name)).find((b) => b.plugin === plugin)?.id;
+  const named2 = (n) => S.session.tracks.find((t) => t.name === n);
+  Core.dispatch("mix.sidechain", { track: named2("Bass").id, block: block("Bass", "Comp"), source: named2("Kick").id }, "demo setup");
+  ["Guitars", "Synths"].forEach((n) => Core.dispatch("mod.connect", { source: named2("Vox").id, track: named2(n).id, block: block(n, "EQ7"), param: "3 kHz gain", amount: -6 }, "demo setup"));
   S.undo.length = undo;
   S.edit.selectedTracks = new Set(); // so that the dock opens with every fader
 })();

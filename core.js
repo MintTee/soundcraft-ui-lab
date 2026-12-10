@@ -632,7 +632,7 @@ const Core = (() => {
       chain.push({ id, type: p.type, plugin: p.plugin, name: n ? `${base} ${n + 1}` : base });
       return id;
     }),
-    "chain.remove": (p) => withChain(p, "Remove Block", (t, chain, i) => { chain.splice(i, 1); if (t.auto) delete t.auto["b" + p.block]; }),
+    "chain.remove": (p) => withChain(p, "Remove Block", (t, chain, i) => { chain.splice(i, 1); if (t.auto) delete t.auto["b" + p.block]; retarget(t.id, p.block); }),
     "chain.move": (p) => withChain(p, "Move Block", (t, chain, i) => { const [b] = chain.splice(i, 1); chain.splice(p.to, 0, b); }),
     "chain.set": (p) => withChain(p, "Change Block", (t, chain, i) => { for (const k of ["name", "bypass", "value"]) if (p[k] !== undefined) chain[i][k] = p[k]; }),
     "chain.duplicate": (p) => withChain(p, "Duplicate Block", (t, chain, i) => {
@@ -700,6 +700,47 @@ const Core = (() => {
       state.session.tracks.filter((t) => t.folder === f.id).forEach((t) => { t.mixer.volume = clamp(t.mixer.volume + by, -144, 12); });
       return { group: f.name, db };
     },
+    // ---- Demo only: control links. A sidechain feeds a block's detector (block.key = track id).
+    // A follower turns a track's level into a value that moves parameters: session.mods.
+    "mix.sidechain": (p) => {
+      const [t] = trackRefs({ tracks: [p.track] }), b = t && chainOf(t).find((x) => x.id === p.block);
+      if (!b) return { ok: false, note: "no such block" };
+      const src = p.source == null ? null : trackRefs({ tracks: [p.source] })[0];
+      if (p.source != null && !src) return { ok: false, note: "no source" };
+      if (src && feeds(t, src)) return { ok: false, note: "would feed back" };
+      snapshot("Sidechain");
+      if (src) b.key = src.id; else delete b.key;
+      return { track: t.id, block: b.id, source: src?.name ?? null };
+    },
+    // {source} or {follower}, plus {track, block, param, amount?}.
+    "mod.connect": (p) => {
+      const mods = state.session.mods || [], [t] = trackRefs({ tracks: [p.track] });
+      const src = p.follower ? mods.find((f) => f.id === p.follower)?.source : trackRefs({ tracks: [p.source] })[0]?.id;
+      if (!t || src === undefined || !chainOf(t).some((x) => x.id === p.block)) return { ok: false, note: "no source or target" };
+      snapshot("Follower Link");
+      state.session.mods ||= mods;
+      let f = state.session.mods.find((x) => (p.follower ? x.id === p.follower : x.source === src));
+      if (!f) state.session.mods.push((f = { id: Math.max(0, ...mods.map((x) => x.id)) + 1, source: src, speed: "Medium", targets: [] }));
+      f.targets = f.targets.filter((x) => !(x.track === t.id && x.block === p.block && x.param === p.param));
+      f.targets.push({ track: t.id, block: p.block, param: p.param, amount: p.amount ?? -6 });
+      return { follower: f.id, source: src, param: p.param };
+    },
+    // {follower, speed?, source?}; {follower, target, amount?}: amount null removes the link.
+    "mod.set": (p) => {
+      const mods = state.session.mods || [], f = mods.find((x) => x.id === p.follower);
+      if (!f) return { ok: false, note: "no follower" };
+      snapshot("Follower");
+      if (p.speed) f.speed = p.speed;
+      if (p.source !== undefined) f.source = p.source;
+      if (p.target !== undefined) { if (p.amount === null) f.targets.splice(p.target, 1); else f.targets[p.target].amount = p.amount; }
+      return { follower: f.id, speed: f.speed, links: f.targets.length };
+    },
+    "mod.remove": (p) => {
+      if (!state.session.mods?.some((x) => x.id === p.follower)) return { ok: false, note: "no follower" };
+      snapshot("Remove Follower");
+      state.session.mods = state.session.mods.filter((x) => x.id !== p.follower);
+      return { follower: p.follower };
+    },
     // Demo only: move a block to another track's chain, with its curve.
     "chain.transfer": (p) => {
       const [from] = trackRefs({ tracks: [p.from] }), [to] = trackRefs({ tracks: [p.track] });
@@ -709,6 +750,7 @@ const Core = (() => {
       snapshot("Move Block");
       const [b] = from.chain.splice(i, 1), id = Math.max(0, ...chainOf(to).map((x) => x.id)) + 1;
       to.chain.splice(p.index ?? to.chain.length, 0, { ...b, id });
+      retarget(from.id, b.id, to.id, id);
       if (from.auto?.["b" + b.id]) { to.auto = { ...(to.auto || {}), ["b" + id]: from.auto["b" + b.id] }; delete from.auto["b" + b.id]; }
       [from, to].forEach(syncInserts);
       return { from: from.id, track: to.id, block: id };
@@ -819,6 +861,13 @@ const Core = (() => {
     const at = ts.findIndex((x) => x.kind === "Master");
     ts.splice(at < 0 ? ts.length : at, 0, t);
     return t;
+  }
+  // Follower links stay with their block when it moves; without a new place they go.
+  function retarget(track, block, toTrack, toBlock) {
+    for (const f of state.session.mods || []) {
+      f.targets = f.targets.filter((x) => toTrack !== undefined || x.track !== track || x.block !== block);
+      for (const x of f.targets) if (x.track === track && x.block === block) { x.track = toTrack; x.block = toBlock; }
+    }
   }
   function zoom(spp) { state.view.samplesPerPx = clamp(spp, 20, 40000); return { samples_per_px: Math.round(state.view.samplesPerPx) }; }
   function locate(at) { state.transport.playhead = Math.max(0, Math.round(at)); return { at: state.transport.playhead }; }

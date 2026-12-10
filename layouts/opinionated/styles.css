@@ -507,7 +507,7 @@ button { font: inherit; color: inherit; }
 .gtag { font-size: 9px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-dim); border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
 .gnode.sum { border-color: #5c80a8; border-radius: 14px; }
 .gnode.sum .ghead { border-radius: 13px 0 0 13px; }
-.gnode { display: flex; align-items: center; position: relative; background: var(--panel-2); border: 1px solid #4a4a4a; border-radius: 6px; width: max-content; padding-right: 10px; cursor: grab; }
+.gnode { display: flex; flex-direction: column; position: relative; background: var(--panel-2); border: 1px solid #4a4a4a; border-radius: 6px; width: max-content; padding-right: 10px; cursor: grab; }
 .gnode.bus { background: #283039; }
 .gnode.sel { border-color: #8cc4ff; box-shadow: 0 0 0 1px #8cc4ff; }
 .gnode.muted { opacity: .55; }
@@ -569,3 +569,26 @@ button { font: inherit; color: inherit; }
 .gtl-names span:hover { background: var(--panel-3); }
 .toolbar > .tbtn { align-self: center; }
 .toolbar:has(.gtl) .lcd { min-width: 370px; } /* a selection must not shift the timeline under the pointer */
+.grow { display: flex; align-items: center; align-self: stretch; }
+.gparams { display: flex; gap: 4px; padding: 0 8px 5px 12px; flex-wrap: wrap; max-width: 330px; }
+.gparam { font-size: 10px; color: var(--text-dim); border: 1px solid #555; border-radius: 9px; padding: 0 7px; white-space: nowrap; }
+.gparam b { color: var(--text); font-family: var(--mono); }
+.gparam.driven { border: 1px dotted #e0b050; color: #e0c080; cursor: context-menu; }
+.gchip.aim, .gparam.aim { outline: 2px solid #e0b050; outline-offset: 1px; }
+.gchip.keyed { border-color: #4fd0c0; }
+.gkeyi { display: inline-block; width: 4px; height: 11px; margin-right: 4px; background: #0d3d38; vertical-align: -1px; position: relative; }
+.gkeyi i { position: absolute; left: 0; right: 0; top: 0; height: 0; background: #4fd0c0; }
+.gfol { position: absolute; width: max-content; background: #2e2a1f; border: 1px dotted #e0b050; border-radius: 6px; padding-right: 10px; cursor: grab; }
+.gfol .ghead { border-left-color: #e0b050; }
+.gfsub { font-size: 10px; color: var(--text-dim); padding: 0 8px 4px 12px; }
+.gfol .gmeter i { background: #e0b050; }
+.gfol .gout { top: calc(50% - 6px); background: #e0b050; }
+.gkey, .gctl { fill: none; stroke-width: 2.5; opacity: .8; }
+.gkey { stroke: #4fd0c0; stroke-dasharray: 10 5; }
+.gctl { stroke: #e0b050; stroke-dasharray: 2 5; stroke-linecap: round; }
+.gctl.link { pointer-events: stroke; cursor: context-menu; }
+.gkey.hot, .gctl.hot { opacity: 1; stroke-width: 3; }
+.gkey.flow { animation: gflow-key 1s linear infinite; }
+.gctl.flow, .gctl.rubber { animation: gflow-ctl .7s linear infinite; }
+@keyframes gflow-key { to { stroke-dashoffset: -30; } }
+@keyframes gflow-ctl { to { stroke-dashoffset: -21; } }
