@@ -658,3 +658,18 @@ button { font: inherit; color: inherit; }
 .ae-stack .flow + .blk { flex: none; }
 #gwires :is(.gwire, .gkey, .gctl).dim { stroke: #777; opacity: .18; animation: none; }
 #gwires :is(.gwire, .gkey).muted { stroke: #999; stroke-dasharray: 3 6; animation: none; }
+/* Copies into a bus: one row per source, stacked against the bus. */
+.gworld > .gnode.gstacked { flex-direction: row; align-items: center; gap: 6px; height: 22px; min-width: 0; padding: 0 8px; border-radius: 0; border: 1px solid #4b4f57; border-left: 3px solid var(--c); background: #26282c; box-shadow: none; }
+.gworld > .gnode.gstacked.first, .gslot.first { border-top-left-radius: 5px; border-top-right-radius: 5px; }
+.gworld > .gnode.gstacked.last, .gslot.last { border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }
+.gworld > .gnode.gstacked.sel { border-color: #8cc4ff; box-shadow: 0 0 0 1px #8cc4ff; z-index: 1; }
+.gworld > .gnode.gstacked.off { border-style: dashed; border-left-style: solid; }
+.gworld > .gnode.gstacked.drop, .gworld > .gnode.gstacked.aim, .gslot.drop, .gslot.aim { outline: 2px solid #e0b050; z-index: 1; }
+.gstacked .gname { flex: 1; min-width: 46px; font-weight: 600; white-space: nowrap; }
+.gstacked .gparam.gval { margin: 0; min-width: 30px; text-align: right; }
+.gstacked.off .gname { opacity: .4; text-decoration: line-through; }
+.glvl { display: block; flex: none; width: 56px; height: 8px; background: #131416; border: 1px solid #3c3f45; border-radius: 3px; overflow: hidden; cursor: ew-resize; box-sizing: border-box; }
+.glvl i { display: block; height: 100%; background: #9aa4b8; pointer-events: none; }
+.gnode.gstacked .gmeter { top: auto; bottom: 0; left: 4px; right: 4px; }
+.gslot { position: absolute; box-sizing: border-box; height: 18px; padding: 0 8px; font-size: 10px; line-height: 16px; color: #8b929e; background: #222428; border: 1px dashed #4b4f57; }
+.gnode.stacked > .gin { opacity: 0; }

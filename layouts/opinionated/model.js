@@ -48,6 +48,8 @@ const Mixer = (() => {
     seen.add(a);
     return g().cables.some((c) => c.from === a && reaches(c.to, b, seen));
   }
+  // The gain that carries a copy of a node's output into a bus: a row of that bus's stack.
+  const rowInto = (from, bus) => soundOut(from).filter((c) => c.branch).map((c) => node(c.to)).find((n) => n.type === "gain" && soundOut(n.id).some((c) => c.to === bus));
   // The straight line after a root: up to the first node that adds signals, or another root.
   function line(rootId) {
     const nodes = [];
@@ -333,7 +335,16 @@ const Mixer = (() => {
       const port = p.port || TYPES[b.type].ins.find((q) => !soundIn(b.id).some((c) => c.port === q)) || inPort(b);
       const had = soundOut(a.id).find((c) => c.to === b.id && c.port === port);
       if (had) return step("Disconnect", () => drop(had));
+      // A copy into a bus gets its own level; drawing it again takes that level out.
+      const copying = b.type === "bus" && mainOut(a.id), row = copying && rowInto(a.id, b.id);
+      if (row) return step("Disconnect", () => { forget(row.id); g().nodes.filter((n) => n.type === "automation" && !g().cables.some((c) => c.from === n.id)).forEach((n) => forget(n.id)); });
       if (reaches(b.id, a.id)) return fail("would feed back");
+      if (copying) return step("Connect", () => {
+        const level = make("gain", undefined, { params: { level: -12 } });
+        cable(a.id, level.id, { branch: true });
+        cable(level.id, b.id);
+        return { node: level.id };
+      });
       return step("Connect", () => { cable(a.id, b.id, { port, branch: b.type === "envelope" || !!mainOut(a.id) }); });
     }
     // Run an edit that rewires lines; take it back if it would make a loop.
@@ -498,5 +509,5 @@ const Mixer = (() => {
   });
 
   return { PLUGINS: Object.keys(PLUGINS), TYPES, INLINE, build, node, trackOf, rootOf, soundIn, soundOut, mainOut, drivers, drives, range, params, label, muted, soloed,
-    reaches, line, faderOf, faderTrack, owner, value, levels, envelope, block, keyOf, automationOf };
+    reaches, rowInto, line, faderOf, faderTrack, owner, value, levels, envelope, block, keyOf, automationOf };
 })();
