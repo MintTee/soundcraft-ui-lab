@@ -26,6 +26,7 @@ const byId = (id) => S.session.tracks.find((t) => t.id === id);
 const master = () => mixTracks().find((t) => t.kind === "Master");
 const busNamed = (name) => mixTracks().find((t) => t.kind === "Aux" && t.mixer.input === name);
 const parentOf = (t) => (t.kind === "Master" || t.mixer.output === MAIN_OUT ? null : busNamed(t.mixer.output));
+const toMain = (t) => t.kind !== "Master" && t.mixer.output === MAIN_OUT; // an output may be unplugged ("none")
 const membersOf = (bus) => mixTracks().filter((t) => parentOf(t) === bus);
 const groups = () => S.session.tracks.filter((t) => t.kind === "Folder");
 const groupOf = (t) => t.folder && byId(t.folder);
@@ -58,7 +59,9 @@ renderMix = function () {
   const world = h("div", { cls: "gworld", id: "gworld" });
   const wires = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   wires.setAttribute("class", "gwires"); wires.id = "gwires";
-  world.append(...mixTracks().map(node), ...followers().map(followerNode), wires);
+  const hits = document.createElementNS("http://www.w3.org/2000/svg", "svg"); // under the nodes: wide, unseen cables to click
+  hits.setAttribute("class", "gwires ghits"); hits.id = "ghits";
+  world.append(hits, ...mixTracks().map(node), ...followers().map(followerNode), wires);
   const tbtnG = (label, title, run, on) => h("button", { cls: "tbtn" + (on ? " on" : ""), title, onmousedown: (e) => e.stopPropagation(), onclick: run }, label);
   const W = word()[0].toUpperCase() + word().slice(1);
   el.replaceChildren(world, h("div", { cls: "gbar" },
@@ -109,7 +112,7 @@ function node(t) {
     h("div", { cls: "gchain" }, ...Core.chainOf(t).map(chip),
       h("span", { cls: "gadd", title: "Add a block", onmousedown: (e) => e.stopPropagation(), onclick: (e) => addMenu(e, t) }, "+"))),
     pills.length ? h("div", { cls: "gparams" }, ...pills) : null,
-    t.kind === "Master" ? null : port("gout", `Output: drag to a ${word()} or to the Master. Drop on empty space: Master`, (e) => wireDown(e, t, "out")),
+    t.kind === "Master" ? null : port("gout" + (parentOf(t) || toMain(t) ? "" : " open"), `Output: drag to a ${word()} or to the Master. Drop on empty space: Master`, (e) => wireDown(e, t, "out")),
     t.kind === "Master" ? null : port("gsend" + (sendsOf(t).length ? " used" : ""), `Send: drag to a ${word()}`, (e) => wireDown(e, t, "send")));
 }
 
@@ -144,7 +147,7 @@ function layout(world) {
   const stand = new Map(fols.map(({ f }) => [{ id: "f" + f.id }, byId(f.source)]));
   cols.splice(1, 0, [...stand.keys()]);
   const mid = new Map();
-  const inputs = (t) => all.filter((x) => (t === m ? !parentOf(x) : parentOf(x) === t || sendsOf(x).some((y) => y.bus === t)));
+  const inputs = (t) => all.filter((x) => (t === m ? toMain(x) : parentOf(x) === t || sendsOf(x).some((y) => y.bus === t)));
   const wanted = (t) => { if (stand.has(t)) return mid.get(stand.get(t).id) ?? 0; const v = inputs(t).map((x) => mid.get(x.id)).filter((y) => y !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
   let x = 0;
   cols.forEach((col, i) => {
@@ -194,26 +197,38 @@ function path(a, b, attrs) {
   return p;
 }
 const dropEl = (t) => $(`#gworld .gnode[data-node="${t.id}"]`);
+// What can be clicked on a cable: double-click unplugs it.
+function hit(a, b, title, remove, menu) {
+  const p = path(a, b, { class: "ghit" });
+  $("#ghits").append(p);
+  const tip = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  tip.textContent = title + " · double-click: remove";
+  p.append(tip);
+  // detail, not "dblclick": a first click may redraw the cable.
+  p.addEventListener("mousedown", (e) => { if (e.button !== 0) return; e.stopPropagation(); if (e.detail === 2) remove(); });
+  if (menu) p.addEventListener("contextmenu", menu);
+  return p;
+}
 function drawWires() { drawCables(); drawFrames(); }
 function drawCables() {
   const svg = $("#gwires");
   if (!svg) return;
   svg.replaceChildren();
+  $("#ghits").replaceChildren();
   for (const t of mixTracks()) {
-    const to = parentOf(t) || (t.kind === "Master" ? null : master());
+    const to = parentOf(t) || (toMain(t) ? master() : null);
     if (to) {
       const a = anchor(dropEl(t), "right"), b = anchor(dropEl(to), "left");
       path(a, b, { class: "gwire", "data-src": t.id, "stroke-width": width(t.mixer.volume) });
       path(a, b, { class: "gpulse" }); // shown while the cable before it carries sound
+      hit(a, b, `${t.name} → ${to.name}`, () => d("track.output", { tracks: [t.id], output: "none" }, "cable double-click"));
     }
     for (const { slot, send, bus } of sendsOf(t)) {
       const p = path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"),
         { class: "gwire send", "data-src": t.id, "data-dst": bus.id, "data-send": slot, "stroke-width": width(send.db) });
-      p.addEventListener("contextmenu", (e) => sendMenu(e, t, slot, bus));
-      p.addEventListener("mousedown", (e) => e.stopPropagation());
-      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      title.textContent = `${t.name} → ${bus.name} ${dbText(send.db)} dB · right-click: level, remove`;
-      p.append(title);
+      const h2 = hit(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"), `${t.name} → ${bus.name} ${dbText(send.db)} dB · right-click: level`,
+        () => d("mix.send_remove", { track: t.id, slot }, "cable double-click"), (e) => sendMenu(e, t, slot, bus));
+      Object.assign(h2.dataset, { send: slot, src: t.id, dst: bus.id });
       path(anchor(dropEl(t).querySelector(".gsend"), "right"), anchor(dropEl(bus), "left"), { class: "gpulse" });
     }
   }
@@ -221,17 +236,21 @@ function drawCables() {
   for (const t of mixTracks()) for (const b of Core.chainOf(t)) {
     const src = b.key && byId(b.key), chipEl = dropEl(t).querySelector(`.gchip[data-block="${b.id}"]`);
     if (!src || !mixTracks().includes(src)) continue;
-    path(anchor(dropEl(src), "right"), anchor(chipEl, "left"), { class: "gkey", "data-a": src.id, "data-b": t.id });
+    const a = anchor(dropEl(src), "right"), z = anchor(chipEl, "left");
+    path(a, z, { class: "gkey", "data-a": src.id, "data-b": t.id });
+    hit(a, z, `Sidechain ${src.name} → ${t.name} ${b.name}`, () => d("mix.sidechain", { track: t.id, block: b.id, source: null }, "cable double-click"));
   }
   for (const { f, links } of followers()) {
     const fol = $(`#gworld .gfol[data-fol="${f.id}"]`);
     if (!fol) continue;
-    path(anchor(dropEl(byId(f.source)), "right"), anchor(fol, "left"), { class: "gctl", "data-a": f.source });
+    const a = anchor(dropEl(byId(f.source)), "right"), z = anchor(fol, "left");
+    path(a, z, { class: "gctl", "data-a": f.source });
+    hit(a, z, `${byId(f.source).name} → follower`, () => d("mod.remove", { follower: f.id }, "cable double-click"));
     for (const x of links) {
       const pill = dropEl(x.t).querySelector(`.gparam[data-block="${x.b.id}"][data-param="${x.param}"]`);
-      const p = path(anchor(fol, "right"), anchor(pill, "left"), { class: "gctl link", "data-a": f.source, "data-b": x.t.id });
-      p.addEventListener("contextmenu", (e) => linkMenu(e, f, x.i));
-      p.addEventListener("mousedown", (e) => e.stopPropagation());
+      const from = anchor(fol, "right"), end = anchor(pill, "left");
+      path(from, end, { class: "gctl link", "data-a": f.source, "data-b": x.t.id });
+      hit(from, end, `Follower → ${x.b.name} ${x.param} · right-click: amount`, () => d("mod.set", { follower: f.id, target: x.i, amount: null }, "cable double-click"), (e) => linkMenu(e, f, x.i));
     }
   }
   showSends();
@@ -240,6 +259,7 @@ function drawCables() {
 function showSends() {
   const on = (id) => id === G.hover || S.edit.selectedTracks.has(id);
   document.querySelectorAll("#gwires .gwire.send").forEach((p) => p.classList.toggle("hot", G.allSends || on(+p.dataset.src) || on(+p.dataset.dst)));
+  document.querySelectorAll("#ghits [data-send]").forEach((p) => p.classList.toggle("off", !(G.allSends || on(+p.dataset.src) || on(+p.dataset.dst))));
   document.querySelectorAll("#gwires :is(.gkey, .gctl)").forEach((p) => p.classList.toggle("hot", on(+p.dataset.a) || on(+p.dataset.b)));
 }
 // A group is framed around its neighbouring members, once for each cluster of them.
@@ -338,6 +358,13 @@ function wireDown(e, t, kind, fol) {
   const from = anchor(e.currentTarget, "right");
   let last = e;
   let target = null, wire = null, over = false, control = null;
+  const linkAt = (to, b, param) => {
+    const f = followers().find((x) => (fol ? x.f.id === fol.id : x.f.source === t.id)), x = f?.links.find((l) => l.t === to && l.b === b && l.param === param);
+    return x && { follower: f.f.id, target: x.i };
+  };
+  // Whether the drag draws a connection that is already there: releasing then removes it.
+  const there = () => (control ? (control.param ? !!linkAt(control.to, control.b, control.param) : kind === "out" && keyed(control.b) && control.b.key === t.id)
+    : !target ? false : kind === "send" ? sendsOf(t).some((x) => x.bus === target) : target.kind === "Master" ? toMain(t) : parentOf(t) === target);
   const marked = () => document.querySelectorAll("#gworld .aim").forEach((x) => x.classList.remove("aim"));
   // A parameter, or a plug-in: what an output (sidechain, follower) or a follower may drive.
   const aim = (ev) => {
@@ -361,21 +388,29 @@ function wireDown(e, t, kind, fol) {
     highlight(target);
     const what = control ? (control.param ? `Follow → ${control.b.name} ${control.param}` : kind === "out" && keyed(control.b) ? `Sidechain → ${control.to.name} ${control.b.name}` : `Follow → a parameter of ${control.b.name}`)
       : kind === "mod" ? "Drop on a parameter or a plug-in" : target ? `${kind === "send" ? "Send" : "Output"} → ${target.name}` : kind === "send" ? "Drop on a bus" : "→ Master";
-    showPos(ev, what, "Escape cancels");
+    showPos(ev, there() ? "Remove this connection" : what, "Escape cancels");
   }, (ok, moved) => {
     hidePos(); wire?.remove(); highlight(null); marked();
     if (!ok || !moved) return;
     if (control) {
-      const { to, b, param } = control, link = (p) => d("mod.connect", { ...(fol ? { follower: fol.id } : { source: t.id }), track: to.id, block: b.id, param: p }, "mix graph drag");
+      const { to, b, param } = control, link = (p) => {
+        const had = linkAt(to, b, p);
+        return had ? d("mod.set", { ...had, amount: null }, "mix graph drag") : d("mod.connect", { ...(fol ? { follower: fol.id } : { source: t.id }), track: to.id, block: b.id, param: p }, "mix graph drag");
+      };
       if (param) return link(param);
-      if (kind === "out" && keyed(b)) return d("mix.sidechain", { track: to.id, block: b.id, source: t.id }, "mix graph drag");
+      if (kind === "out" && keyed(b)) return d("mix.sidechain", { track: to.id, block: b.id, source: b.key === t.id ? null : t.id }, "mix graph drag");
       closeMenus(); openMenu = "dropdown";
       return popup(Object.keys(paramsOf(b)).map((p) => ({ label: `${b.name} ${p}`, on: false, run: () => link(p) })), last.clientX, last.clientY, 0);
     }
     if (kind === "mod") return;
-    if (kind === "send") { if (target) d("mix.send", { track: t.id, bus: target.id }, "mix graph drag"); return; }
+    if (kind === "send") {
+      const had = target && sendsOf(t).find((x) => x.bus === target);
+      if (had) d("mix.send_remove", { track: t.id, slot: had.slot }, "mix graph drag");
+      else if (target) d("mix.send", { track: t.id, bus: target.id }, "mix graph drag");
+      return;
+    }
     if (!target && !over) return;
-    d("track.output", { tracks: [t.id], output: !target || target.kind === "Master" ? "main" : target.id }, "mix graph drag");
+    d("track.output", { tracks: [t.id], output: target && there() ? "none" : !target || target.kind === "Master" ? "main" : target.id }, "mix graph drag");
   });
 }
 // Drag a plug-in within its chain or into another one.
@@ -720,7 +755,7 @@ function signal(t, levels) {
     let sum = 0;
     for (const x of mixTracks()) {
       if (x === t) continue;
-      if (t.kind === "Master" ? x.kind !== "Master" && !parentOf(x) : parentOf(x) === t) sum += signal(x, levels) ** 2;
+      if (t.kind === "Master" ? toMain(x) : parentOf(x) === t) sum += signal(x, levels) ** 2;
       for (const s of sendsOf(x)) if (s.bus === t) sum += (signal(x, levels) * 10 ** (s.send.db / 40)) ** 2;
     }
     level = t.mixer.mute ? 0 : Math.sqrt(sum) * 0.72 * Math.min(1.3, 10 ** (t.mixer.volume / 40));

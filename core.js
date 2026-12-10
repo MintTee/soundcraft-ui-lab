@@ -646,11 +646,11 @@ const Core = (() => {
     "track.output": (p) => {
       const ts = trackRefs(p).filter((t) => t.kind !== "Master");
       if (!ts.length) return { ok: false, note: "no track" };
-      const bus = p.output === "main" ? null : busTrack(p.output);
-      if (p.output !== "main" && !bus) return { ok: false, note: "no such bus" };
+      const open = p.output === "main" || p.output === "none", bus = open ? null : busTrack(p.output);
+      if (!open && !bus) return { ok: false, note: "no such bus" };
       if (bus && ts.some((t) => feeds(bus, t))) return { ok: false, note: "would feed back" };
       snapshot("Track Output");
-      ts.forEach((t) => { t.mixer.output = bus ? bus.mixer.input : "Out 1-2"; });
+      ts.forEach((t) => { t.mixer.output = bus ? bus.mixer.input : p.output === "none" ? "none" : "Out 1-2"; });
       return { tracks: ts.map((t) => t.name), output: p.output };
     },
     "mix.send": (p) => {
