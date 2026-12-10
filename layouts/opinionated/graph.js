@@ -53,7 +53,7 @@ function openNode(n) {
 
 // ---------------- rows: nodes in line sit side by side, without a cable ----------------
 const SNAP = 5; // the gap between them, bridged by a short tick
-const snapped = (c) => !c.param && !c.branch && !c.mute && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.soundIn(c.to).length === 1;
+const snapped = (c) => !c.param && !c.branch && !c.mute && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.node(c.from).type !== "device" && (M.soundIn(c.to).length === 1 || M.node(c.to).type === "instrument");
 const nextOf = (id) => { const c = M.mainOut(id); return c && snapped(c) ? c.to : null; };
 const rowFrom = (id) => { const ids = [id]; for (let x = nextOf(id); x !== null; x = nextOf(x)) ids.push(x); return ids; };
 function rows() {
@@ -141,12 +141,71 @@ function actBar(n) {
         (ok, moved) => { if (!moved) return; hidePos(); if (ok) d("graph.set", { node: n.id, param: "amount", value: v }, "node"); else render(); });
     } }, h("i", { "data-act": n.id, style: { width: n.amount + "%" } }));
 }
+// ---------------- MIDI devices ----------------
+// A control dragged to a parameter is the MIDI learn; dragged onto a sibling, it moves there.
+function ctlDown(e, n, c) {
+  if (e.button !== 0) return;
+  e.stopPropagation(); e.preventDefault(); closeMenus();
+  const name = M.paramName(n, c.key);
+  rubber(e, anchor(e.currentTarget, "right"), "gctl link", (ev) => {
+    const own = under(ev, `#gworld .gctlin[data-node="${n.id}"]`);
+    if (own) return own.dataset.param === c.key ? null : { el: own, own: own.dataset.param, say: "Move here" };
+    const to = aimAt(ev, n.id);
+    return to && { ...to, say: to.pill ? `${name} → ${M.label(M.node(to.id))} ${to.param}` : `${name} → a parameter of ${M.label(M.node(to.id))}` };
+  }, (to, ev) => {
+    if (!to) return;
+    if (to.own) return d("midi.reorder", { node: n.id, key: c.key, to: to.own }, "control drag");
+    const link = (param) => d("graph.connect", { from: n.id, fromParam: c.key, to: to.id, param }, "midi learn");
+    if (to.pill) link(to.param); else paramChoice(M.node(to.id), ev, link);
+  });
+}
+const renameControl = (n, key) => valueBox("Name of " + M.paramName(n, key), M.paramName(n, key), (v) => (v.trim() ? (d("midi.rename", { node: n.id, key, name: v.trim() }, "device"), { ok: true }) : { ok: false }));
+function ctlMenu(e, n, c) {
+  e.preventDefault(); e.stopPropagation();
+  menu([item("Rename…", () => renameControl(n, c.key)),
+    ...M.drives(n.id, c.key).map((l) => item(`Stop driving ${M.label(M.node(l.to))} ${l.param}`, () => d("graph.disconnect", { cable: l.id }, "control menu")))], e.clientX, e.clientY);
+}
+function exportProfile(n) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(M.profile(n), null, 2)], { type: "application/json" })), download: n.device + ".midi-profile.json" });
+  document.body.append(a); a.click(); a.remove();
+}
+function ctlEl(n, c) {
+  const links = M.drives(n.id, c.key), name = M.paramName(n, c.key), v = n.params[c.key];
+  const wait = c.kind === "knob" ? links.map((l) => M.waits(l)).find((x) => x !== null) : undefined;
+  const hit = n.touched?.key === c.key && Date.now() - n.touched.at < 600;
+  return h("span", { cls: `gparam gctlin ${c.kind}` + (links.length ? " linked" : "") + (hit ? " hit" : ""), "data-node": n.id, "data-param": c.key,
+    title: `${name} · drag onto a parameter to control it, onto another control to move it · double-click: rename` + (wait !== undefined ? " · turn past the mark to take hold" : ""),
+    onmousedown: (e) => { if (e.button === 0 && e.detail === 2) { e.stopPropagation(); return renameControl(n, c.key); } ctlDown(e, n, c); }, oncontextmenu: (e) => ctlMenu(e, n, c) },
+    h("span", { cls: "gcname" }, name), h("b", { "data-live": n.id + ":" + c.key }, String(v)), h("i", { style: { width: v + "%" } }),
+    wait !== undefined ? h("em", { style: { left: wait * 100 + "%" } }) : null);
+}
+function deviceEl(n) {
+  return h("div", { cls: "gnode t-device" + (G.sel.has(n.id) ? " sel" : "") + (n.unplugged ? " unplugged" : ""), "data-node": n.id, onmousedown: (e) => nodeDown(e, n), oncontextmenu: (e) => nodeMenu(e, n) },
+    h("div", { cls: "ghead" }, h("span", { cls: "gname" }, n.name), n.unplugged ? h("span", { cls: "gtag" }, "unplugged") : n.held.length ? h("span", { cls: "gtag playing" }, "♪") : null),
+    n.controls.length ? h("div", { cls: "gctls" }, ...n.controls.map((c) => ctlEl(n, c))) : h("span", { cls: "ghint" }, "touch a knob or pad"),
+    h("span", { cls: "gmeter", "data-g": n.id }, h("i")),
+    h("span", { cls: "gout notes", title: "Notes: drag onto an instrument", onmousedown: (e) => wireDown(e, n) }));
+}
+// A new device shows up where you are looking.
+addEventListener("sc-midi", (e) => {
+  const r = d("midi.input", e.detail, "midi");
+  if (V.window !== "mix") return;
+  if (r.created && $("#center")) {
+    const box = $("#center").getBoundingClientRect();
+    G.pos[r.node] = toWorld(box.left + 160, box.top + 90); // clear of the buttons along the top
+    render();
+  }
+  drawMeters();
+});
+
+// ---------------- nodes ----------------
 function about(n) {
   if (n.type === "automation") { const c = gr().cables.find((x) => x.from === n.id && x.param); return c ? `${M.label(M.node(c.to))} ${c.param}` : "no target"; }
   if (n.type === "envelope") { const c = M.soundIn(n.id)[0]; return c ? "of " + M.label(M.owner(M.node(c.from)) || M.node(c.from)) : "no input"; }
   return null;
 }
 function nodeEl(n) {
+  if (n.type === "device") return deviceEl(n);
   const bus = stackBus(n);
   if (bus) return rowEl(n, bus);
   const type = M.TYPES[n.type], prim = type.primary && type.primary !== "amount" ? type.primary : null, sub = about(n);
@@ -390,7 +449,7 @@ function drawCables() {
     const dim = !lit(c);
     const line = path(shape, null, { class: kind + (dim ? " dim" : "") + (c.mute ? " muted" : ""), "data-src": c.from, "stroke-width": 2.5 });
     if (!dim && !c.mute && !c.param && !M.isNotes(c) && to.type !== "envelope") path(shape, null, { class: "gpulse" });
-    const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + c.fromParam : ""} → ${M.label(to)}${c.param ? " " + c.param : ""}${c.mute ? " (muted)" : ""} · right-click: more`,
+    const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + M.paramName(from, c.fromParam) : ""} → ${M.label(to)}${c.param ? " " + c.param : ""}${c.mute ? " (muted)" : ""} · right-click: more`,
       () => d("graph.disconnect", { cable: c.id }, "cable double-click"), (e) => cableMenu(e, c));
     h2.dataset.cable = c.id;
     line.dataset.cable = c.id;
@@ -501,7 +560,7 @@ function rubber(e, from, cls, aim, done) {
 function aimAt(ev, self, sound) {
   const pillEl = under(ev, "#gworld .gparam");
   // A sound dropped anywhere on a row joins the stack; only control cables aim at its level.
-  if (pillEl && +pillEl.dataset.node !== self && !(sound && pillEl.closest(".gstacked"))) return { el: pillEl, pill: true, id: +pillEl.dataset.node, param: pillEl.dataset.param };
+  if (pillEl && +pillEl.dataset.node !== self && M.node(+pillEl.dataset.node).type !== "device" && !(sound && pillEl.closest(".gstacked"))) return { el: pillEl, pill: true, id: +pillEl.dataset.node, param: pillEl.dataset.param };
   const port = under(ev, "#gworld .gin"), el = under(ev, "#gworld .gnode, #gworld .gslot");
   if (!el || +el.dataset.node === self) return null;
   // A stack and its slot stand for their bus.
@@ -595,6 +654,7 @@ function nodeMenu(e, n) {
   const type = M.TYPES[n.type], run = (id, p = {}) => () => d(id, { node: n.id, ...p }, "node menu");
   const each = (f, keep = () => true) => M.params(n).filter(keep).map((p) => item(p, () => f(p)));
   menu([
+    n.type === "device" ? item("Export profile", () => exportProfile(n)) : null,
     type.acts ? item(n.amount === 0 ? "Enable" : "Bypass", () => d("graph.bypass", { nodes: [n.id] }, "node menu")) : null,
     isOpenable(n) ? item("Show every parameter", () => { if (!G.open.delete(n.id)) G.open.add(n.id); render(); }, G.open.has(n.id)) : null,
     stackBus(n) ? item("Amount…", () => typeParam(n, "amount")) : null,
@@ -616,12 +676,25 @@ function paramMenu(e, n, p) {
     item("Type a value…", () => typeParam(n, p)),
     item(pinned ? "Remove from panel" : "Add to panel", () => pin(key, !pinned)),
     item("Automate (Edit window)", () => editParam(n, p)),
-    ...M.drivers(n.id, p).map((c) => item(`Stop ${M.label(M.node(c.from))}${c.fromParam ? " " + c.fromParam : ""} driving it`, () => d("graph.disconnect", { cable: c.id }, "parameter menu"))),
+    ...M.drivers(n.id, p).map((c) => item(`Stop ${M.label(M.node(c.from))}${c.fromParam ? " " + M.paramName(M.node(c.from), c.fromParam) : ""} driving it`, () => d("graph.disconnect", { cable: c.id }, "parameter menu"))),
   ], e.clientX, e.clientY);
+}
+// A hardware link: how far the control takes the parameter, and what a pad does.
+function linkItems(c) {
+  const from = M.node(c.from), to = M.node(c.to);
+  if (!c.param || from.type !== "device") return [];
+  const scale = M.range(to, c.param)[2] === "pan" ? 100 : 1;
+  const end = (key, label, k) => item(`${label}… (${c[key] === undefined ? +(M.range(to, c.param)[k] * scale) : +(c[key] * scale).toFixed(1)})`, () =>
+    valueBox(`${M.label(to)} ${c.param}: ${label}`, String((c[key] ?? M.range(to, c.param)[k]) * scale), (v) => (Number.isFinite(parseFloat(v)) ? (d("midi.link", { cable: c.id, [key]: parseFloat(v) / scale }, "cable menu"), { ok: true }) : { ok: false })));
+  const pad = from.controls.find((x) => x.key === c.fromParam)?.kind === "pad";
+  return [end("min", "Lowest", 0), end("max", "Highest", 1),
+    c.min !== undefined || c.max !== undefined ? item("Whole range", () => d("midi.link", { cable: c.id, min: null, max: null }, "cable menu")) : null,
+    ...(pad ? ["toggle", "hold"].map((m) => item(m === "hold" ? "Hold" : "Toggle", () => d("midi.link", { cable: c.id, mode: m }, "cable menu"), (c.mode || "toggle") === m)) : [])];
 }
 function cableMenu(e, c) {
   e.preventDefault(); e.stopPropagation();
   menu([
+    ...linkItems(c),
     c.param ? null : item(c.mute ? "Unmute" : "Mute", () => d("graph.cable_mute", { cable: c.id }, "cable menu")),
     c.param || M.isNotes(c) ? null : { label: "Insert", items: addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu")) },
     item("Remove", () => d("graph.disconnect", { cable: c.id }, "cable menu")),
@@ -844,9 +917,10 @@ const baseMeters = drawMeters;
 drawMeters = function () {
   baseMeters();
   if (V.window !== "mix") return;
-  const live = !!(S.transport.playing || SCRUB), head = S.transport.playhead;
+  const rolling = !!(S.transport.playing || SCRUB), head = S.transport.playhead;
+  const live = rolling || gr().nodes.some((n) => n.type === "device" && n.held.length);
   // What a track's clips sound like, before anything the graph does to them.
-  const levels = M.levels((t) => (live ? trackLevel({ ...t, mixer: { ...t.mixer, volume: 0, mute: false, solo: true } }, head) : 0), live);
+  const levels = M.levels((t) => (rolling ? trackLevel({ ...t, mixer: { ...t.mixer, volume: 0, mute: false, solo: true } }, head) : 0), live);
   document.querySelectorAll("#center [data-g], #bottom [data-g]").forEach((m) => {
     const key = m.className + m.dataset.g, shown = live ? Math.max(levels.get(+m.dataset.g) || 0, (HELD.get(key) || 0) * 0.88) : 0;
     HELD.set(key, shown);

@@ -26,6 +26,16 @@ body.no-devtools #dt-show { display: block; }
 #devtools .debug { position: static; flex: 0 0 34%; width: auto; height: auto; min-height: 0; }
 #devtools .debug.closed { display: none; }
 #devtools .debug .dh { cursor: default; }
+#devkbd { display: flex; flex-direction: column; gap: 6px; background: #101418; border: 1px solid #3a424c; border-radius: 6px; padding: 8px; user-select: none; }
+#devkbd .dk-head, #devkbd .dk-row { display: flex; align-items: center; gap: 8px; }
+#devkbd .dk-head span { flex: 1; color: #d98cd0; font-family: monospace; }
+#devkbd .dk-knob { width: 34px; height: 34px; border-radius: 50%; background: #2a2f36; border: 1px solid #55606c; position: relative; cursor: ns-resize; }
+#devkbd .dk-knob i { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#devkbd .dk-knob i::after { content: ""; position: absolute; left: calc(50% - 1px); top: 3px; width: 3px; height: 12px; background: #e0b050; }
+#devkbd .dk-pad { width: 34px; height: 34px; border-radius: 4px; background: #3a2d3a; border: 1px solid #8a6590; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+#devkbd .dk-keys { display: flex; gap: 2px; }
+#devkbd .dk-key { flex: 1; height: 44px; background: #dfe3e8; color: #333; border-radius: 0 0 3px 3px; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; }
+#devkbd .down { background: #d98cd0; color: #111; }
 </style>
 </head>
 <body>
@@ -61,6 +71,7 @@ body.no-devtools #dt-show { display: block; }
 <button id="dt-show">« Dev tools</button>
 <script src="data.js"></script>
 <script src="core.js"></script>
+<script src="midi.js"></script>
 <script src="layouts/layouts.js"></script>
 <script>
 // Pick the layout: ?layout=<id>, else the last one used, else the first draft.

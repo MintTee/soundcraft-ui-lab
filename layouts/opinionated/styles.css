@@ -684,3 +684,18 @@ button { font: inherit; color: inherit; }
 .gworld > .gnode.t-instrument { background: #362b3a; border-color: #8a6590; border-radius: 3px; }
 .t-instrument .gname::before { content: "♪"; color: #d98cd0; margin-right: 4px; }
 .gnode .gparam.broken { color: #ff8a80; border: 1px dashed #ff8a80; border-radius: 3px; padding: 0 4px; text-decoration: line-through; cursor: default; }
+/* A MIDI device: its notes port, and the controls it has shown us. */
+.gworld > .gnode.t-device { background: #26222b; border: 2px solid #d98cd0; border-radius: 8px; min-width: 130px; }
+.gworld > .gnode.t-device.unplugged { opacity: .45; border-style: dashed; }
+.t-device .gname { font-weight: 700; color: #fff; }
+.t-device .gtag.playing { color: #d98cd0; }
+.ghint { font-size: 10px; color: #8b929e; font-style: italic; }
+.gctls { display: flex; flex-direction: column; gap: 3px; }
+.gnode .gparam.gctlin { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; position: relative; padding: 1px 6px 4px; background: #131416; border: 1px solid #3c3f45; border-radius: 3px; cursor: crosshair; font-size: 10px; }
+.gnode .gparam.gctlin.pad { background: #2d2230; border-color: #8a6590; }
+.gnode .gparam.gctlin.linked { border-color: #e0b050; }
+.gctlin i { position: absolute; left: 0; bottom: 0; height: 2px; background: #d98cd0; pointer-events: none; }
+.gctlin em { position: absolute; bottom: -2px; width: 2px; height: 7px; margin-left: -1px; background: #fff; pointer-events: none; }
+.gnode .gparam.gctlin.hit { animation: ctlhit .6s ease-out; }
+@keyframes ctlhit { from { background: #d98cd0; color: #111; box-shadow: 0 0 10px #d98cd0; } }
+.gworld > .gnode.t-device { z-index: 3; box-shadow: 0 4px 14px #000c; }

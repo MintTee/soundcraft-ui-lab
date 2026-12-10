@@ -21,6 +21,7 @@ const Mixer = (() => {
     pan: { name: "Pan", ins: ["in"], out: "sound", acts: true, params: { pan: 0 }, primary: "pan" },
     mute: { name: "Mute", ins: ["in"], out: "sound", acts: true, params: { muted: 0 }, primary: "muted" },
     polarity: { name: "Polarity", ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
+    device: { name: "MIDI device", ins: [], out: "notes", params: {} },
     instrument: { name: "Instrument", ins: ["in"], takes: "notes", out: "sound", acts: true, params: {}, primary: "amount" },
     plugin: { ins: ["in"], out: "sound", acts: true, params: {}, primary: "amount" },
     crossfader: { name: "Crossfader", ins: ["a", "b"], out: "sound", acts: true, params: { position: 50 }, primary: "position" },
@@ -67,7 +68,7 @@ const Mixer = (() => {
     let exit = mainOut(rootId);
     while (exit) {
       const n = node(exit.to);
-      if (!INLINE.has(n.type) || soundIn(n.id).length !== 1) break;
+      if (!INLINE.has(n.type) || (n.type !== "instrument" && soundIn(n.id).length !== 1)) break;
       nodes.push(n);
       exit = mainOut(n.id);
     }
@@ -104,7 +105,7 @@ const Mixer = (() => {
     const ds = drivers(n.id, param).map((c) => ({ c, s: node(c.from) }));
     for (const { c, s } of ds) if (s.type === "automation" && !c.fromParam && s.points.length) v += (curve(s.points, at) / (unit === "pan" ? 100 : 1) - v) * s.amount / 100;
     for (const { c, s } of ds) {
-      if (s.type === "automation" && !c.fromParam) continue;
+      if (s.type === "device" || (s.type === "automation" && !c.fromParam)) continue; // a device writes the value itself
       let x, amount = 1;
       if (s.type === "envelope" && !c.fromParam) { x = s.params.quiet + (s.params.loud - s.params.quiet) * (ENVS.get(s.id) || 0); amount = s.amount / 100; }
       else {
@@ -137,7 +138,8 @@ const Mixer = (() => {
       const n = node(id), act = TYPES[n.type].acts ? value(n, "amount", at) / 100 : 1;
       const port = (p) => Math.sqrt(soundIn(id).filter((c) => c.port === p && !c.mute && (n.type === "envelope" || open(c))).reduce((s, c) => s + visit(c.from) ** 2, 0));
       let l;
-      if (n.type === "track") l = source(trackOf(n));
+      if (n.type === "device") l = n.held.length ? 0.8 : 0;
+      else if (n.type === "track") l = source(trackOf(n));
       else if (n.type === "crossfader") { const k = value(n, "position", at) / 100 * act; l = port("a") * (1 - k) + port("b") * k; }
       else l = port("in") * (n.type === "instrument" ? act : 1);
       if (n.type === "gain") l *= 10 ** (value(n, "level", at) * act / 40);
@@ -185,6 +187,85 @@ const Mixer = (() => {
     outs.forEach((c) => { if (c !== main && before) cable(before.from, c.to, { port: c.port, branch: true }); drop(c); });
   }
   const copy = (x) => make(x.type, x.plugin, { name: x.name, params: { ...x.params }, amount: x.amount });
+
+  // ---------------- MIDI devices ----------------
+  // A device node starts with its notes only; a knob or pad appears the first time it is touched.
+  // What it learnt (order, names) is its profile, remembered per device.
+  const paramName = (n, p) => (n.type !== "device" ? p : n.names[p] || (p.startsWith("cc") ? "CC " + p.slice(2) : "Pad " + p.slice(3)));
+  const profile = (n) => ({ device: n.device, controls: n.controls.map((c) => ({ key: c.key, kind: c.kind, name: paramName(n, c.key) })) });
+  const remember = (n) => { try { localStorage.setItem("sc-midi-profile:" + n.device, JSON.stringify(profile(n))); } catch (e) {} };
+  function newDevice(name) {
+    let known = [];
+    try { known = JSON.parse(localStorage.getItem("sc-midi-profile:" + name)).controls; } catch (e) {}
+    return make("device", undefined, { name, device: name, held: [], controls: known.map((c) => ({ key: c.key, kind: c.kind })),
+      names: Object.fromEntries(known.map((c) => [c.key, c.name])), params: Object.fromEntries(known.map((c) => [c.key, 0])) });
+  }
+  // A control sets the value, between the cable's min and max. A level follows a fader's travel.
+  const travel = (db) => 10 ** ((db - 12) / 40), fromTravel = (k) => Math.max(-90, 40 * Math.log10(Math.max(k, 1e-9)) + 12);
+  const stored = (n, p) => (p === "amount" ? n.amount : n.params[p]);
+  const ends = (c, n) => { const [lo, hi] = range(n, c.param); return [c.min ?? lo, c.max ?? hi]; };
+  function valueAt(c, n, k) {
+    const [a, b] = ends(c, n);
+    return c.param === "level" ? fromTravel(travel(a) + (travel(b) - travel(a)) * k) : a + (b - a) * k;
+  }
+  function placeOf(c, n) {
+    const [a, b] = ends(c, n), v = stored(n, c.param);
+    return clamp(c.param === "level" ? (travel(v) - travel(a)) / (travel(b) - travel(a)) : (v - a) / (b - a || 1), 0, 1);
+  }
+  function write(n, param, v) {
+    v = clamp(v, ...range(n, param).slice(0, 2));
+    if (param !== "amount") n.params[param] = v;
+    else { if (v === 0) n.was = n.amount || n.was; n.amount = v; }
+  }
+  // Where a knob must pass before it takes hold again (0..1), so that nothing jumps.
+  function waits(c) {
+    const n = node(c.to);
+    return n && c.sent !== undefined && c.sent === stored(n, c.param) ? null : n && params(n).includes(c.param) ? placeOf(c, n) : null;
+  }
+  function turn(c, k, last) {
+    const n = node(c.to);
+    if (!n || !params(n).includes(c.param)) return;
+    const here = placeOf(c, n);
+    if (waits(c) !== null && Math.abs(k - here) > 0.03 && (last - here) * (k - here) > 0) return;
+    write(n, c.param, valueAt(c, n, k));
+    c.sent = stored(n, c.param);
+  }
+  function press(c, down) {
+    const n = node(c.to);
+    if (!n || !params(n).includes(c.param)) return;
+    const [a, b] = ends(c, n);
+    if (c.mode === "hold") write(n, c.param, down ? b : a);
+    else if (!down) return;
+    else if (c.param === "amount" && c.min === undefined && c.max === undefined) write(n, c.param, n.amount ? 0 : n.was || 100); // bypass and back
+    else write(n, c.param, stored(n, c.param) > (a + b) / 2 ? a : b);
+  }
+  // One message: {device, kind: "note" | "cc" | "plug", channel, num, value 0..127}. Pads are channel 10.
+  function receive(p) {
+    let n = g().nodes.find((x) => x.type === "device" && x.device === p.device);
+    const created = !n;
+    if (!n) n = newDevice(p.device);
+    const done = { node: n.id, created };
+    n.unplugged = p.kind === "plug" && !p.value;
+    if (p.kind === "plug") { n.held = []; return done; }
+    const pad = p.kind === "note" && p.channel === 10, key = p.kind === "cc" ? "cc" + p.num : pad ? "pad" + p.num : null;
+    const hold = (on) => { n.held = n.held.filter((x) => x !== p.num).concat(on ? [p.num] : []); };
+    if (!key) { hold(p.value > 0); return done; }
+    let c = n.controls.find((x) => x.key === key);
+    if (!c) {
+      c = { key, kind: pad ? "pad" : "knob" };
+      n.controls.push(c);
+      n.params[key] = 0;
+      remember(n);
+    }
+    const links = drives(n.id, key), k = p.value / 127, last = (n.last?.[key] ?? k);
+    n.last = { ...n.last, [key]: k };
+    n.params[key] = Math.round(k * 100);
+    n.touched = { key, at: Date.now() };
+    if (!pad) links.forEach((x) => turn(x, k, last));
+    else if (links.length) { hold(false); links.forEach((x) => press(x, p.value > 0)); }
+    else hold(p.value > 0); // a pad nobody listens to plays its note
+    return done;
+  }
 
   // ---------------- the tracks, as the Edit window reads them ----------------
   const keyOf = (t, n, param) => (param === "level" && faderOf(rootOf(t.id).id) === n ? "volume" : "b" + n.id + (param === TYPES[n.type].primary ? "" : ":" + param));
@@ -345,12 +426,14 @@ const Mixer = (() => {
       const a = node(p.from), b = node(p.to);
       if (!a || !b) return fail("no such node");
       if (p.param) {
-        if (!params(b).includes(p.param)) return fail("no such parameter");
+        if (b.type === "device" || !params(b).includes(p.param)) return fail("no such parameter");
         if (!p.fromParam && TYPES[a.type].out !== "control") return fail("a sound drives a parameter through an envelope");
         const had = drivers(b.id, p.param).find((c) => c.from === a.id && c.fromParam === p.fromParam);
         if (had) return step("Unlink", () => drop(had));
         if (reaches(b.id, a.id)) return fail("would feed back");
         return step("Link", () => {
+          // One control per parameter: the new one takes over.
+          if (a.type === "device") drivers(b.id, p.param).filter((c) => node(c.from).type === "device").forEach(drop);
           if (a.type === "envelope" && !p.fromParam && !g().cables.some((c) => c.from === a.id && c.param))
             Object.assign(a.params, range(b, p.param)[2] === "%" ? { quiet: 0, loud: 100 } : { quiet: 0, loud: -12 });
           cable(a.id, b.id, { param: p.param, fromParam: p.fromParam });
@@ -453,6 +536,19 @@ const Mixer = (() => {
       "graph.extract": (p) => { const x = node(p.node); return x && !TYPES[x.type].root && x.type !== "instrument" ? step("Take Out", () => { extract(x); }) : fail("a track stays on its line"); },
       "graph.move": move,
       "graph.route": route,
+      // What a device sends is playing, not editing: no undo step.
+      "midi.input": receive,
+      "midi.rename": (p) => { const n = node(p.node); return n?.type === "device" ? step("Rename Control", () => { n.names[p.key] = p.name; remember(n); }) : fail("not a device"); },
+      "midi.reorder": (p) => {
+        const n = node(p.node), c = n?.controls?.find((x) => x.key === p.key);
+        return c ? step("Move Control", () => { const at = n.controls.findIndex((x) => x.key === p.to); n.controls.splice(n.controls.indexOf(c), 1); n.controls.splice(at, 0, c); remember(n); }) : fail("no such control");
+      },
+      // min and max in the parameter's unit (null: the whole range); mode "toggle" or "hold" for a pad.
+      "midi.link": (p) => {
+        const c = g().cables.find((x) => x.id === p.cable && x.param);
+        if (!c) return fail("no such link");
+        return step("Change Link", () => { for (const k of ["min", "max", "mode"]) if (k in p) { if (p[k] === null) delete c[k]; else c[k] = p[k]; } delete c.sent; });
+      },
       "graph.replace": (p) => {
         const n = node(p.node);
         if (n?.type !== "instrument" || !INSTRUMENTS[p.plugin]) return fail("not an instrument");
@@ -551,6 +647,6 @@ const Mixer = (() => {
     };
   });
 
-  return { outOf, inOf, isNotes, fits, onLine, INSTRUMENTS: Object.keys(INSTRUMENTS), PLUGINS: Object.keys(PLUGINS), TYPES, INLINE, build, node, trackOf, rootOf, soundIn, soundOut, mainOut, drivers, drives, range, params, label, muted, soloed,
+  return { paramName, profile, waits, outOf, inOf, isNotes, fits, onLine, INSTRUMENTS: Object.keys(INSTRUMENTS), PLUGINS: Object.keys(PLUGINS), TYPES, INLINE, build, node, trackOf, rootOf, soundIn, soundOut, mainOut, drivers, drives, range, params, label, muted, soloed,
     reaches, rowInto, line, faderOf, faderTrack, owner, value, levels, envelope, block, keyOf, automationOf };
 })();
