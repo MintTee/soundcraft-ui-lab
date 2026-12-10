@@ -20,7 +20,7 @@ const Core = (() => {
       selectedClips: new Set(),
       selection: { start: 443072, end: 443072 },
     },
-    transport: { playing: false, recording: false, loop: false, countoff: false, playhead: 0 },
+    transport: { playing: false, recording: false, loop: false, countoff: false, playhead: 0, oneCursor: false, run: null, lastLoop: null },
     view: { samplesPerPx: 1816, scroll: 0, zoomPresets: [400, 900, 1816, 4000, 9000] },
     undo: [],    // {label, before}
     redo: [],
@@ -111,6 +111,7 @@ const Core = (() => {
       r.notes = r.notes.filter((n) => n[1] >= tk).map((n) => [n[0], n[1] - tk, ...n.slice(2)]);
       c.notes = c.notes.filter((n) => n[1] < tk);
     }
+    delete r.link; delete c.link;
     t.clips.splice(t.clips.indexOf(c) + 1, 0, r);
   }
 
@@ -138,6 +139,7 @@ const Core = (() => {
       const dest = items.map(([t, c]) => [t, c, vis[vis.indexOf(t) + shift]]);
       if (dest.some(([t, , to]) => !to || to.kind !== t.kind)) return { ok: false, note: "no track of the same kind there" };
       snapshot("Move Clips");
+      if (state.transport.oneCursor) followAutomation(dest, by);
       for (const [t, c, to] of dest) {
         c.start += by;
         if (to !== t) { t.clips.splice(t.clips.indexOf(c), 1); to.clips.push(c); }
@@ -275,7 +277,68 @@ const Core = (() => {
 
     "transport.toggle": () => (state.transport.playing ? H["transport.stop"]() : H["transport.play"]()),
     "transport.play": () => { state.transport.playing = true; startClock(); return { playing: true }; },
-    "transport.stop": () => { state.transport.playing = false; state.transport.recording = false; return { playing: false }; },
+    "transport.stop": () => { state.transport.run = null; state.transport.playing = false; state.transport.recording = false; return { playing: false }; },
+    // Demo only. Play the edit selection once, or on from a bare cursor ({from}: from there).
+    "transport.play_edit": ({ from } = {}) => {
+      const { start, end } = state.edit.selection, a = from ?? start;
+      state.transport.run = { end: from === undefined && end > start ? end : null, loop: null };
+      state.transport.playhead = a; state.transport.playing = true; startClock();
+      return { playing: true, from: a, end: state.transport.run.end };
+    },
+    "transport.toggle_edit": () => (state.transport.playing ? H["transport.stop"]() : H["transport.play_edit"]()),
+    // Demo only. Loop the selection (without one, the last loop). The range is fixed until stop.
+    "transport.loop_selection": () => {
+      const { start, end } = state.edit.selection, r = end > start ? { start, end } : state.transport.lastLoop;
+      if (!r) return { ok: false, note: "no selection and no earlier loop" };
+      state.transport.lastLoop = r; state.transport.run = { end: null, loop: r }; state.transport.playhead = r.start;
+      if (!state.transport.playing) { state.transport.playing = true; startClock(); }
+      return { loop: r };
+    },
+    // Demo only. Stop, and leave the cursor where playback was.
+    "transport.stop_here": () => {
+      if (!state.transport.playing) return { ok: false, note: "not playing" };
+      const at = Math.round(state.transport.playhead);
+      state.edit.selection = { start: at, end: at };
+      H["transport.stop"]();
+      return { at };
+    },
+    // Demo only. Linked MIDI clips share their notes.
+    "clip.duplicate_linked": (p = {}) => {
+      const [t, c] = findClip((p.clips ?? [...state.edit.selectedClips])[0]) || [];
+      if (!c || c.kind !== "Midi") return { ok: false, note: "select a MIDI clip" };
+      snapshot("Duplicate Linked");
+      let at = c.start + c.length;
+      for (const o of [...t.clips].sort((a, b) => a.start - b.start)) if (o.start < at + c.length && o.start + o.length > at) at = o.start + o.length;
+      const all = state.session.tracks.flatMap((x) => [x.id, ...x.clips.map((k) => k.id)]), id = Math.max(...all) + 1;
+      c.link = c.link ?? c.id;
+      t.clips.push({ ...structuredClone(c), id, start: at }); t.clips.sort((a, b) => a.start - b.start);
+      return { clip: id, at, link: c.link };
+    },
+    "clip.make_unique": (p = {}) => {
+      const cs = (p.clips ?? [...state.edit.selectedClips]).map(findClip).filter((x) => x && x[1].link);
+      if (!cs.length) return { ok: false, note: "no linked clip selected" };
+      snapshot("Make Unique");
+      for (const [, c] of cs) delete c.link;
+      return { clips: cs.map(([, c]) => c.id) };
+    },
+    // Demo only. {from: notes, what: velocity|length|timing|all, clips}: note by note in time
+    // order, the source pattern repeating. Timing is each note's offset from the 1/16 grid.
+    "midi.paste_attributes": (p = {}) => {
+      const cs = (p.clips ?? [...state.edit.selectedClips]).map(findClip).filter((x) => x && x[1].kind === "Midi").map((x) => x[1]);
+      if (!p.from?.length || !cs.length) return { ok: false, note: "copy attributes, then select MIDI clips" };
+      snapshot("Paste Note Attributes");
+      const has = (k) => p.what === k || p.what === "all", off = (n) => n[1] - Math.round(n[1] / 240) * 240;
+      for (const c of cs) {
+        c.notes.forEach((n, i) => {
+          const s = p.from[i % p.from.length];
+          if (has("velocity")) n[3] = s[3];
+          if (has("length")) n[2] = s[2];
+          if (has("timing")) n[1] = Math.max(0, Math.round(n[1] / 240) * 240 + off(s));
+        });
+        syncLinked(c);
+      }
+      return { clips: cs.map((c) => c.id), what: p.what };
+    },
     "transport.record": () => {
       state.transport.recording = !state.transport.recording;
       if (state.transport.recording && !state.transport.playing) H["transport.play"]();
@@ -429,6 +492,7 @@ const Core = (() => {
       c.notes = p.notes.map((n) => [n[0], Math.max(0, Math.round(n[1])), Math.max(1, Math.round(n[2])), n[3]]).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
       const end = Math.max(0, ...c.notes.map((n) => n[1] + n[2])), spt = samplesPerBeat() / 960;
       if (end * spt > c.length) c.length = Math.ceil(end / (960 * state.session.meter[0])) * 960 * state.session.meter[0] * spt;
+      syncLinked(c);
       return { clip: c.id, notes: c.notes.length, length: Math.round(c.length) };
     },
     // {track?, start?, end?, at?}: an empty MIDI clip. Without start/end: the time selection,
@@ -492,9 +556,28 @@ const Core = (() => {
     const notes = p.only ? p.only.map((i) => clip.notes[i]).filter(Boolean) : clip.notes;
     if (each) notes.forEach(each);
     if (all) all(notes, clip, !!p.only);
+    syncLinked(clip);
     return { clip: clip.id, notes: clip.notes.length };
   }
 
+  // Take every moved clip's points out first, so that clips moving onto each other keep theirs.
+  function followAutomation(dest, by) {
+    const taken = [];
+    for (const [t, c, to] of dest) for (const [param, pts] of Object.entries(t.auto || {})) {
+      const inside = (x) => x.t >= c.start && x.t < c.start + c.length;
+      taken.push([to, param, pts.filter(inside)]);
+      t.auto[param] = pts.filter((x) => !inside(x));
+    }
+    for (const [to, param, pts] of taken) {
+      if (!pts.length) continue;
+      const a = pts[0].t + by, b = pts[pts.length - 1].t + by;
+      to.auto = { ...(to.auto || {}), [param]: [...(to.auto?.[param] || []).filter((x) => x.t < a || x.t > b), ...pts.map((x) => ({ ...x, t: x.t + by }))].sort((x, y) => x.t - y.t) };
+    }
+  }
+  function syncLinked(c) {
+    if (!c.link) return;
+    for (const o of state.session.tracks.flatMap((t) => t.clips)) if (o !== c && o.link === c.link) { o.notes = structuredClone(c.notes); o.length = c.length; }
+  }
   function flag(p, key, label, undoable = true) {
     const ts = trackRefs(p);
     if (!ts.length) return { ok: false, note: "no track" };
@@ -517,7 +600,10 @@ const Core = (() => {
       state.transport.playhead += ((now - last) / 1000) * SR;
       last = now;
       const { start, end } = state.edit.selection;
-      if (state.transport.loop && end > start && state.transport.playhead > end) state.transport.playhead = start;
+      const run = state.transport.run;
+      if (run?.loop) { if (state.transport.playhead >= run.loop.end) state.transport.playhead = run.loop.start; }
+      else if (run) { if (run.end !== null && state.transport.playhead >= run.end) { H["transport.stop"](); cursor(); } }
+      else if (state.transport.loop && end > start && state.transport.playhead > end) state.transport.playhead = start;
       if (state.transport.playhead > sessionEnd() + SR * 2) state.transport.playing = false;
       emit(state.transport.playing ? "tick" : "all");
       requestAnimationFrame(step);
@@ -533,6 +619,13 @@ const Core = (() => {
     if (UI_IDS.has(id)) return "ui";
     return "demo";
   }
+  const LOCATES = new Set(["transport.locate", "transport.rtz", "transport.go_to_end", "transport.rewind", "transport.fast_forward"]);
+  function cursor(id) {
+    const t = state.transport;
+    if (!t.oneCursor || t.playing) return;
+    if (LOCATES.has(id)) state.edit.selection = { start: t.playhead, end: t.playhead };
+    else t.playhead = state.edit.selection.start;
+  }
   function dispatch(id, params = {}, source = "ui") {
     let result;
     const h = H[id] || UIH[id];
@@ -542,6 +635,7 @@ const Core = (() => {
       result = { ok: false, error: String(e) };
     }
     const entry = { time: new Date(), source, id, params, result, layer: layerOf(id), handled: !!h, by: H[id] ? "core" : UIH[id] ? "ui" : "-" };
+    cursor(id);
     logListeners.forEach((f) => f(entry));
     emit();
     return result;

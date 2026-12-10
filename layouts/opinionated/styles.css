@@ -391,3 +391,5 @@ button { font: inherit; color: inherit; }
 #postag.warn { border-color: #e05050; color: #ff9c9c; }
 /* What a plain drop overwrites: above the dragged clip, so it shows through it. */
 .covered { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, #e0505099 0 4px, #0000 4px 9px); border-inline: 1px solid #e05050; z-index: 11; pointer-events: none; }
+
+.loop-brace { position: absolute; top: 0; height: 5px; background: #3fbf6a; border: solid #3fbf6a; border-width: 0 2px; pointer-events: none; z-index: 3; }

@@ -22,6 +22,8 @@ function noteScope() {
 }
 const d = (id, p = {}, src = "click") => Core.dispatch(id, NOTE_COMMANDS.has(id) ? { ...p, ...noteScope() } : p, src);
 const S = Core.state;
+S.transport.oneCursor = true;
+S.transport.playhead = S.edit.selection.start;
 const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const HEIGHTS = { Micro: 26, Mini: 44, Small: 64, Medium: 96, Large: 140, Jumbo: 200 };
 
@@ -71,6 +73,10 @@ function checked(id) {
 const APP_MENU = { label: "SoundCraft", items: [
   { label: "About SoundCraft", id: "window.about" }, { label: "Check for Updates…", id: "app.checkForUpdates" },
   { label: "Preferences...", id: "setup.preferences" }, { label: "Quit", id: "app.quit", shortcut: "Cmd+Q" }] };
+// Modes this layout does not have (see changes.js): drop their menu entries.
+const GONE = new Set(["tab_to_transient", "link_timeline_edit", "link_track_edit", "mirrored_midi", "insertion_follows_playback", "keyboard_focus", "automation_follows_edit", "loop_playback"].map((x) => "options." + x));
+const prune = (items) => { for (let i = items.length - 1; i >= 0; i--) if (GONE.has(items[i].id)) items.splice(i, 1); else if (items[i].items) prune(items[i].items); };
+prune([APP_MENU, ...SC_MENUS]);
 function renderMenubar() {
   const bar = $("#menubar");
   bar.replaceChildren(...[APP_MENU, ...SC_MENUS].map((m) => {
@@ -162,11 +168,7 @@ function renderToolbar() {
   $("#toolbar").replaceChildren(
     h("div", { cls: "tgroup col" },
       h("div", { cls: "row" }, h("button", { cls: "pill scrub-pill" + (V.scrubDrag ? "" : " off"), title: "On: dragging the playhead scrubs. Off: hold Alt to scrub. Alt-drag on the rulers or tracks always scrubs.",
-        onclick: () => d("demo.scrub_toggle", {}, "toolbar") }, V.scrubDrag ? "Scrub on drag" : "Scrub with Alt")),
-      h("div", { cls: "row" },
-        tbtn("⇥", "options.tab_to_transient", {}, false, "small"), tbtn("⛓", "options.link_timeline_edit", {}, true, "small"),
-        tbtn("≡", "options.link_track_edit", {}, false, "small"), tbtn("♪", "options.mirrored_midi", {}, false, "small"),
-        tbtn("▸|", "options.insertion_follows_playback", {}, true, "small"), tbtn("a-z", "options.keyboard_focus", {}, true, "small"))),
+        onclick: () => d("demo.scrub_toggle", {}, "toolbar") }, V.scrubDrag ? "Scrub on drag" : "Scrub with Alt"))),
     h("div", { cls: "lcd", onclick: () => d("view.main_counter", { format: "min_secs" }, "toolbar") },
       h("div", { cls: "big", id: "lcd-main" }, c.main),
       h("div", { cls: "sel" }, h("span", { cls: "lbl" }, "Start"), h("span", { id: "lcd-start", title: "Double-click to type a position (Enter)", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => { ev.stopPropagation(); positionBox(); } }, c.start), h("span", { cls: "lbl" }, "End"), h("span", {}, c.end), h("span", { cls: "lbl" }, "Length"), h("span", {}, c.len)),
@@ -178,8 +180,8 @@ function renderToolbar() {
       h("span", { style: { color: "var(--text)", fontFamily: "var(--font)" } }, "Nudge"),
       h("span", { style: { cursor: "pointer" }, onclick: (ev) => choose(ev, NUDGES, e.nudge, (v) => d("view.nudge", { value: v }, "toolbar")) }, e.nudge + " ▾")),
     h("div", { cls: "tgroup col transport" },
-      h("div", { cls: "row" }, tbtn(icon("loop"), "options.loop_playback", {}, t.loop), tbtn(icon("stop"), "transport.stop", {}, false, "stop"),
-        tbtn(icon("play"), "transport.play", {}, t.playing, "play"), tbtn(icon("rec"), "transport.record", {}, t.recording, "rec")),
+      h("div", { cls: "row" }, tbtn(icon("loop"), "transport.loop_selection", {}, !!t.run?.loop, "", "Loop the selection (Shift+Space)"), tbtn(icon("stop"), "transport.stop", {}, false, "stop"),
+        tbtn(icon("play"), "transport.play_edit", {}, t.playing, "play", "Play the selection (Space)"), tbtn(icon("rec"), "transport.record", {}, t.recording, "rec")),
       h("div", { cls: "row" }, tbtn(icon("rtz"), "transport.rtz"), tbtn(icon("rew"), "transport.rewind"), tbtn(icon("ffw"), "transport.fast_forward"), tbtn(icon("end"), "transport.go_to_end"))),
     h("div", { cls: "meterbox" },
       h("button", { cls: "pill" + (t.countoff ? "" : " off"), onclick: () => d("options.countoff", {}, "toolbar") }, t.countoff ? "Count On" : "Count Off"), h("span", {}, "2 bars"),
@@ -236,8 +238,9 @@ function renderEdit() {
     h("div", { cls: "ruler-lane" }, ...bars), h("div", { cls: "ruler-lane" }, ...secs),
     h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--tempo-bar)", left: sx(0) + "px" } }, String(S.session.bpm))),
     h("div", { cls: "ruler-lane" }, h("div", { cls: "lane-fill", style: { background: "var(--meter-bar)", left: sx(0) + "px" } }, S.session.meter.join("/"))),
-    h("div", { cls: "ruler-lane" }, ...S.session.markers.map((m, i) => h("span", { cls: "marker", style: { left: sx(m.start) + "px" }, title: "Recall memory location",
+    h("div", { cls: "ruler-lane marker-lane", title: "Click between two markers: select that span (Shift: extend)", onclick: markerSpan }, ...S.session.markers.map((m, i) => h("span", { cls: "marker", style: { left: sx(m.start) + "px" }, title: "Recall memory location",
       onclick: (e) => { e.stopPropagation(); d("markers.recall", { number: i + 1 }, "marker ruler"); } }, m.name))),
+    S.transport.run?.loop ? h("div", { cls: "loop-brace", style: { left: sx(S.transport.run.loop.start) + "px", width: sx(S.transport.run.loop.end) - sx(S.transport.run.loop.start) + "px" } }) : null,
     h("div", { cls: "ph-arrow", id: "ph-arrow", style: { left: sx(S.transport.playhead) + "px" } }));
   const rulers = h("div", { cls: "rulers" },
     h("div", { cls: "ruler-labels" }, h("div", { cls: "views" }, h("span", { onclick: () => d("demo.stub", { title: "Ruler views menu" }, "rulers") }, "Views ▾"), h("span", {}, "Bars|Beats")),
@@ -1013,6 +1016,52 @@ const trackMap = {
     }
   },
 };
+// A click on the marker ruler selects from the marker before it to the next one.
+function markerSpan(e) {
+  e.stopPropagation();
+  if (V.rulerDragged) { V.rulerDragged = false; return; }
+  const at = xs(e.clientX - $(".ruler-lanes").getBoundingClientRect().left), ms = S.session.markers.map((m) => m.start);
+  let start = Math.max(0, ...ms.filter((m) => m <= at)), end = Math.min(...ms.filter((m) => m > at), Infinity);
+  if (end === Infinity) end = Core.sessionEnd();
+  if (e.shiftKey) { start = Math.min(start, S.edit.selection.start); end = Math.max(end, S.edit.selection.end); }
+  const tracks = S.edit.selectedTracks.size ? [...S.edit.selectedTracks] : visTracks().map((t) => t.id);
+  d("edit.select", { tracks, clips: [], start, end }, "marker ruler span");
+}
+// Tab: the next (or previous) clip edge on the selected tracks; with transients, hits and notes.
+function tabStops(t, transients) {
+  const out = t.clips.flatMap((c) => [c.start, c.start + c.length]);
+  if (!transients) return out;
+  const beat = Core.samplesPerBeat();
+  for (const c of t.clips) {
+    if (c.kind === "Midi") out.push(...c.notes.map((n) => c.start + n[1] / 960 * beat));
+    else for (let s = Math.ceil(c.start / (beat / 4)) * beat / 4; s < c.start + c.length; s += beat / 4) if (env(t.name, s + 50) - env(t.name, s - 50) > 0.2) out.push(s); // demo waveform
+  }
+  return out;
+}
+const nextStop = (list, from, back) => (back ? Math.max(...list.filter((x) => x < from - 1), -Infinity) : Math.min(...list.filter((x) => x > from + 1), Infinity));
+Core.registerUi({ "edit.tab": ({ back = false, transients = false } = {}) => {
+  const tracks = visTracks().filter((t) => !S.edit.selectedTracks.size || S.edit.selectedTracks.has(t.id));
+  const to = nextStop(tracks.flatMap((t) => tabStops(t, transients)), S.edit.selection.start, back);
+  if (!Number.isFinite(to)) return { ok: false, note: "no further stop" };
+  const at = Math.round(to), span = (($("#center").clientWidth || 1000) - 150) * S.view.samplesPerPx;
+  S.edit.selection = { start: at, end: at }; S.edit.selectedClips = new Set();
+  if (at < V.scrollX || at > V.scrollX + span) V.scrollX = Math.max(0, at - span / 2);
+  return { at };
+} });
+// ---- MIDI clips: linked copies and copied note attributes. ----
+let ATTRS = null;
+const midiSelected = () => [...S.edit.selectedClips].filter((id) => Core.findClip(id)?.[1].kind === "Midi");
+const pasteAttrs = (what, clips, src) => d("midi.paste_attributes", { from: ATTRS, what, clips }, src);
+function clipItems(clips, src) {
+  const c = Core.findClip(clips[0])?.[1], none = !c;
+  return [
+    { label: "Duplicate Linked", disabled: none, run: () => d("clip.duplicate_linked", { clips }, src) },
+    { label: "Make Unique", disabled: !c?.link, run: () => d("clip.make_unique", { clips }, src) },
+    { label: "Copy Note Attributes", disabled: none, run: () => { ATTRS = structuredClone(c.notes); } },
+    ...[["velocity", "Velocity"], ["length", "Lengths"], ["timing", "Timing"], ["all", "All Note Attributes"]]
+      .map(([what, name]) => ({ label: "Paste " + name, disabled: none || !ATTRS, run: () => pasteAttrs(what, clips, src) })),
+  ];
+}
 // Drag on the rulers: up/down zooms around where the drag started, sideways scrolls.
 // Scrub: the playhead follows the pointer (the real app plays the audio under it). Alt-drag on
 // the rulers or the tracks always scrubs; dragging the playhead scrubs when "Scrub on drag" is
@@ -1091,7 +1140,7 @@ function trackRow(t, grid) {
       const clip = h("div", { cls: "clip" + (S.edit.selectedClips.has(c.id) ? " sel" : ""), "data-clip": c.id, "data-track": t.id,
         style: { left: sx(c.start) + "px", width: c.length / S.view.samplesPerPx + "px", background: rgb(t.color.map((v) => v * 0.35)) },
         ondblclick: () => selectRange([t.id], c.start, c.start + c.length, "clip") },
-        h("div", { cls: "cbar", title: "Drag to move the clip" }, c.name), h("canvas"),
+        h("div", { cls: "cbar", title: c.link ? "Linked clip: note edits apply to every copy. Drag to move" : "Drag to move the clip" }, (c.link ? "⛓ " : "") + c.name), h("canvas"),
         c.length / S.view.samplesPerPx >= 24 ? [h("div", { cls: "trim l", title: "Drag to trim the start" }), h("div", { cls: "trim r", title: "Drag to trim the end" })] : null);
       lane.append(clip);
     }
@@ -1100,6 +1149,11 @@ function trackRow(t, grid) {
   lane.onmousedown = (e) => laneDown(e, t, lane);
   if (t.kind === "Instrument") lane.oncontextmenu = (e) => {
     e.preventDefault(); closeMenus(); openMenu = "dropdown";
+    const hit = e.target.closest(".clip");
+    if (hit) {
+      const id = +hit.dataset.clip, sel = midiSelected();
+      return popup(clipItems(sel.includes(id) ? [id, ...sel.filter((x) => x !== id)] : [id], "right-click"), e.clientX, e.clientY, 0);
+    }
     const at = snap(laneAt(e, lane)), sel = S.edit.selection, inSel = S.edit.selectedTracks.has(t.id) && sel.end > sel.start && at >= sel.start && at <= sel.end;
     popup([{ label: inSel ? "New MIDI Clip from Selection" : "New MIDI Clip (1 bar)", run: () => (inSel ? newClipsFromSelection("right-click") : newMidiClip(t.id, at, null, "right-click")) }], e.clientX, e.clientY, 0);
   };
@@ -1696,10 +1750,10 @@ function playClip() {
   if (!pc) return;
   const c = pc[1];
   let t = toTick(c, S.transport.playhead);
-  if (t < 0 || t >= clipTicks(c) - 1) { t = 0; d("transport.locate", { at: c.start }, "midi editor"); }
+  if (t < 0 || t >= clipTicks(c) - 1) t = 0;
   schedule(c, t);
   MX.solo = c.id;
-  d("transport.play", {}, "midi editor (this clip only)");
+  d("transport.play_edit", { from: toSample(c, t) }, "midi editor (this clip only)");
 }
 const togglePlayClip = () => (S.transport.playing ? d("transport.stop", {}, "midi editor") : playClip());
 function endSolo() { MX.solo = null; hush(); }
@@ -1783,7 +1837,12 @@ function rollKey(e) {
   if (!MX.focus || V.bottom !== "midi" || !pc) return false;
   const [, c] = pc, ctrl = e.ctrlKey || e.metaKey, notes = c.notes.map((n) => [...n]), sel = [...MX.sel].sort((a, b) => a - b);
   const span = () => { const s = sel.map((i) => notes[i]); return [Math.min(...s.map((n) => n[1])), Math.max(...s.map((n) => n[1] + n[2]))]; };
-  if (!ctrl && !e.altKey && e.key === " ") togglePlayClip();
+  if (!ctrl && !e.altKey && !e.shiftKey && e.key === " ") togglePlayClip();
+  else if (!e.altKey && ((!ctrl && e.key === "Tab") || (ctrl && (e.key === "ArrowLeft" || e.key === "ArrowRight")))) {
+    const back = e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey);
+    const to = nextStop(notes.flatMap((n) => [n[1], n[1] + n[2]]), toTick(c, S.transport.playhead), back);
+    if (Number.isFinite(to)) d("transport.locate", { at: toSample(c, to) }, "midi editor Tab");
+  }
   else if (!ctrl && !e.altKey && e.key.toLowerCase() === "v") toggleVelLane();
   else if (!ctrl && !e.altKey && e.key.toLowerCase() === "n") cycleNames(e.shiftKey ? "keys" : "notes");
   else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) { const keep = notes.filter((_, i) => !MX.sel.has(i)); commitNotes(c, keep, keep.map(() => false), "Delete Notes"); }
@@ -1958,13 +2017,14 @@ const PAL_GROUPS = [["action", "Actions", 6], ["clip", "Clips", 6], ["track", "T
 const PAL_BADGE = { action: "›", clip: "▭", track: "≡", marker: "⚑", file: "♫", help: "?" };
 const HELP = () => [
   { title: "Search (Ctrl+K)", detail: "One box for actions, clips, tracks, markers, files and help. Prefixes: > actions, @ clips, # tracks, ! markers, ? help. Ctrl+F opens it on clips. Enter opens the result; on clips, Alt+Enter selects every match." },
-  { title: "Keyboard basics", detail: "Space play/stop · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
+  { title: "Keyboard basics", detail: "Space play the selection / stop · Shift+Space loop · Enter while playing: stop here · Tab / Shift+Tab clip edges · Ctrl+←/→ transients · Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+A select all (all tracks after a click on a track name) · Ctrl+G group tracks in a folder · F6 Edit tool · Ctrl+= edit/mix window · Ctrl+D debug log · Ctrl+Shift+D changes from baseline." },
   ...(window.SC_CHANGES || []).map((c) => ({ title: c.title, detail: c.detail })),
 ];
 function menuLeaves() {
   const out = [];
   const walk = (items, path) => items.forEach((it) => it.items ? walk(it.items, [...path, it.label]) : it.id && out.push({ ...it, path: path.join(" › ") }));
   [APP_MENU, ...SC_MENUS].forEach((m) => walk(m.items, [m.label]));
+  for (const it of clipItems(midiSelected(), "search")) out.push({ ...it, id: it.label, path: "Clip (selected MIDI clips)" });
   out.push({ label: "New MIDI Clip", id: "midi.new_clip", path: "Clip (from the time selection, or one bar)", shortcut: "Enter" });
   return out;
 }
@@ -1999,6 +2059,7 @@ function paletteItems() {
   return out;
 }
 function runCommand(it) {
+  if (it.run) return it.run();
   if (it.id === "midi.new_clip" && newClipsFromSelection("search")) return;
   const r = d(it.id, {}, "search");
   if (r && r.note === "not mocked in demo" && /(\.\.\.|…)$/.test(it.label)) { V.dialog = { title: it.label.replace(/(\.\.\.|…)$/, ""), id: it.id }; render(); }
@@ -2121,7 +2182,7 @@ $("#debug-head").onmousedown = (e) => {
 
 // ---------------- keys ----------------
 const KEYS = {
-  " ": ["transport.toggle"], Home: ["transport.rtz"], End: ["transport.go_to_end"],
+  Home: ["transport.rtz"], End: ["transport.go_to_end"],
 
   "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"], "C-0": ["view.zoom_fit"],
   "C-d": ["demo.debug.toggle"], "C-S-D": ["demo.changes.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
@@ -2135,6 +2196,20 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }
   if (rollKey(e)) return;
+  if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    d(e.shiftKey ? "transport.loop_selection" : "transport.toggle_edit", {}, e.shiftKey ? "key Shift+Space" : "key Space");
+    return;
+  }
+  if (e.key === "Enter" && S.transport.playing && !openMenu && !V.dialog) { e.preventDefault(); d("transport.stop_here", {}, "key Enter"); return; }
+  if (V.window === "edit" && !V.dialog && !e.altKey && !e.metaKey) {
+    const hits = e.ctrlKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+    if (hits || (e.key === "Tab" && !e.ctrlKey)) {
+      e.preventDefault();
+      d("edit.tab", { back: hits ? e.key === "ArrowLeft" : e.shiftKey, transients: hits }, "key " + (hits ? "Ctrl+" : e.shiftKey ? "Shift+" : "") + e.key);
+      return;
+    }
+  }
   // Enter: with clips selected, type their position; on an empty span, a new MIDI clip; else "go to".
   if (e.key === "Enter" && !e.ctrlKey && !e.altKey && V.window === "edit" && !openMenu && !V.dialog) {
     e.preventDefault();
