@@ -94,7 +94,7 @@ button { font: inherit; color: inherit; }
 /* ---- main area ---- */
 .main { display: grid; grid-template-columns: var(--left-w) 1fr var(--right-w); min-height: 0; }
 /* Proposed: the Tracks and Groups panel is gone (no left dock). */
-#left { display: none; }
+#left { width: 0; min-width: 0; border: 0; padding: 0; overflow: hidden; }
 .main.left-closed { grid-template-columns: 0 1fr var(--right-w); }
 .main.right-closed { grid-template-columns: var(--left-w) 1fr 14px; }
 .main.left-closed.right-closed { grid-template-columns: 0 1fr 14px; }
@@ -147,6 +147,15 @@ button { font: inherit; color: inherit; }
 .track-head .fold:hover { color: #fff; }
 .track-head .hidebtn { display: none; flex: none; font-size: 9px; color: var(--text-dim); border: 1px solid #555; border-radius: 2px; padding: 0 2px; cursor: pointer; }
 .track-head:hover .hidebtn { display: block; } .track-head .hidebtn:hover { color: #fff; }
+/* Folders are groups. */
+.folder-head { background: #323a44; }
+.folder-head .name { text-align: left; }
+.folder-head .btns { justify-content: flex-start; gap: 4px; align-items: center; }
+.folder-head .link { font-size: 10px; padding: 0 4px; border: 1px solid #555; border-radius: 8px; color: var(--text-dim); cursor: pointer; }
+.folder-head .link.on { background: #3d7fd0; border-color: #3d7fd0; color: #fff; }
+.folder-lane { background: #262b31; }
+.folder-lane .sum { position: absolute; border-radius: 1px; pointer-events: none; }
+.track.member .track-head .body { padding-left: 8px; }
 /* Where hidden tracks sit: a thin divider; click to show them. */
 .hidden-row { height: 12px; border-bottom: 1px solid #1a1a1a; background: repeating-linear-gradient(90deg, #333 0 6px, #2a2a2a 6px 12px); font-size: 9px; line-height: 12px; color: var(--text-dim); padding-left: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; }
 .hidden-row:hover { color: #fff; background: #3a4656; }

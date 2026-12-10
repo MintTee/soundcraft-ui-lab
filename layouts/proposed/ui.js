@@ -265,7 +265,19 @@ function renderEdit() {
 // holds only whole clips: move them. Drag a clip's name bar: move that clip at once.
 // Click a clip: select it; click inside the selection or on empty space: insertion point.
 let dragging = false;
-const visTracks = () => S.session.tracks.filter((t) => !t.hidden);
+const folderOf = (t) => t.folder && S.session.tracks.find((x) => x.id === t.folder);
+const members = (f) => S.session.tracks.filter((x) => x.folder === f.id);
+const shown = (t) => !t.hidden && !(folderOf(t) && !folderOf(t).open);
+const visTracks = () => S.session.tracks.filter(shown);
+// A folder links its tracks: with Edit on, selecting on one selects on all of them.
+function withGroups(ids) {
+  const out = new Set(ids);
+  for (const id of ids) {
+    const t = S.session.tracks.find((x) => x.id === id), f = t && (t.kind === "Folder" ? t : folderOf(t));
+    if (f && f.link.edit) [f, ...members(f)].forEach((x) => out.add(x.id));
+  }
+  return [...out];
+}
 const gridSamples = () => Core.samplesPerBeat() * 4 / +S.edit.grid.split("/")[1].split(" ")[0];
 const snap = (v) => Math.round(S.edit.gridOn ? Math.round(v / gridSamples()) * gridSamples() : v);
 const laneAt = (e, lane) => Math.max(0, xs(e.clientX - lane.getBoundingClientRect().left));
@@ -278,11 +290,13 @@ function wholeClips(trackIds, a, b) {
   return { whole, partial };
 }
 function setSelection(trackIds, a, b) {
+  trackIds = withGroups(trackIds);
   S.edit.selectedTracks = new Set(trackIds);
   S.edit.selection = { start: a, end: b };
   S.edit.selectedClips = new Set(b > a ? wholeClips(trackIds, a, b).whole : []);
 }
 function selectRange(trackIds, a, b, src) {
+  trackIds = withGroups(trackIds);
   d("edit.select", { tracks: trackIds, clips: b > a ? wholeClips(trackIds, a, b).whole : [], start: a, end: b }, src);
 }
 // The clips a drag at `at` on track t would move, or null.
@@ -470,6 +484,29 @@ function resizeDown(e, t) {
   const key = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); end(false); } };
   addEventListener("mousemove", move); addEventListener("mouseup", up); addEventListener("keydown", key, true);
 }
+// A folder row: open/close, the group's links (Edit, Mix), Solo and Mute for all its
+// tracks, and a lane that sums up their clips (one thin bar per track).
+function folderRow(f, grid) {
+  const ht = trackHeight(f), ms = members(f).filter((x) => !x.hidden);
+  const pill = (key, label) => h("span", { cls: "link" + (f.link[key] ? " on" : ""), title: `${label} linked across the group`,
+    onclick: () => d("track.group_modify", { group: f.id, [key]: !f.link[key] }, "folder header") }, label);
+  const head = h("div", { cls: "track-head folder-head", style: { height: ht + "px" } },
+    h("div", { cls: "strip", style: { background: rgb(f.color) } }),
+    h("div", { cls: "body" + (f.collapsed ? " folded" : "") },
+      h("div", { cls: "namerow" },
+        h("span", { cls: "fold", title: f.open ? "Close the folder" : "Open the folder", onclick: () => d("track.folder_toggle", { track: f.id }, "folder header") }, f.open ? "▾" : "▸"),
+        h("div", { cls: "name", onclick: () => selectRange([f.id], S.edit.selection.start, S.edit.selection.end, "folder header") }, f.name),
+        h("span", { cls: "hidebtn", title: "Delete the group; its tracks stay", onclick: () => d("track.ungroup", { group: f.id }, "folder header") }, "ungroup"),
+        ht < 40 ? headerButtons(f, true) : null),
+      ht >= 40 ? h("div", { cls: "btns" }, pill("edit", "Edit"), pill("mix", "Mix"), headerButtons(f, true)) : null));
+  const lane = h("div", { cls: "lane folder-lane", style: { height: ht + "px" } }, ...grid.map((g) => g.cloneNode()));
+  const bh = Math.max(2, (ht - 6) / Math.max(1, ms.length));
+  ms.forEach((m, i) => m.clips.forEach((c) => lane.append(h("div", { cls: "sum",
+    style: { left: sx(c.start) + "px", width: c.length / S.view.samplesPerPx + "px", top: 3 + i * bh + "px", height: Math.max(2, bh - 1) + "px", background: rgb(m.color, 0.8) } }))));
+  lane.onmousedown = (e) => laneDown(e, f, lane);
+  return h("div", { cls: "track folder" + (S.edit.selectedTracks.has(f.id) ? " sel" : ""), "data-track": f.id }, head, lane,
+    h("div", { cls: "resize", title: "Drag to resize", onmousedown: (e) => resizeDown(e, f) }));
+}
 // Track rows, with a thin divider where hidden tracks sit; click it to show them again.
 function trackRows(grid) {
   const out = [];
@@ -482,6 +519,7 @@ function trackRows(grid) {
     hidden = [];
   };
   for (const t of S.session.tracks) {
+    if (folderOf(t) && !folderOf(t).open) continue; // inside a closed folder
     if (t.hidden) { hidden.push(t); continue; }
     flush();
     out.push(trackRow(t, grid));
@@ -491,7 +529,10 @@ function trackRows(grid) {
 }
 function headerButtons(t, mini) {
   const m = t.mixer, k = t.kind;
-  const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: (e) => { e.stopPropagation(); d(id, { tracks: [t.id] }, "track header"); } }, txt);
+  // A folder's Mix link: its Solo and Mute act on all its tracks.
+  const f = t.kind === "Folder" ? t : folderOf(t);
+  const ids = f && f.link.mix && !(t.kind === "Folder" && !members(f).length) ? members(f).map((x) => x.id) : [t.id];
+  const hb = (cls, txt, id, on) => h("span", { cls: `hb ${cls}${on ? " on" : ""}`, title: id, onclick: (e) => { e.stopPropagation(); d(id, { tracks: ids }, "track header"); } }, txt);
   const canRec = k === "Audio" || k === "Instrument";
   if (mini) return h("div", { cls: "btns mini" }, hb("solo", "S", "mix.solo", m.solo), hb("mute", "M", "mix.mute", m.mute));
   return h("div", { cls: "btns" }, canRec ? hb("rec", "", "mix.record_arm", m.arm) : h("span", { cls: "hb blank" }), canRec ? hb("inp", "I", "mix.input_monitor", m.inputMon) : h("span", { cls: "hb blank" }),
@@ -500,6 +541,7 @@ function headerButtons(t, mini) {
 const AUTO = ["Off", "Read", "Touch", "Latch", "Write", "Trim"];
 const nextAuto = (m) => AUTO[(AUTO.indexOf(m) + 1) % AUTO.length].toLowerCase();
 function trackRow(t, grid) {
+  if (t.kind === "Folder") return folderRow(t, grid);
   const ht = trackHeight(t);
   const views = t.kind === "Instrument" ? ["notes", "blocks", "volume"] : t.kind === "Audio" ? ["waveform", "blocks", "volume"] : ["volume", "pan", "mute"];
   const head = h("div", { cls: "track-head", style: { height: ht + "px" } },
@@ -542,7 +584,12 @@ function trackRow(t, grid) {
     lane.style.cursor = j ? "col-resize" : e.target.closest(".cbar") ? "grab" : movableAt(t, laneAt(e, lane)) ? "grab" : "";
   };
   lane.onmouseleave = () => { if (!dragging) { lane.classList.remove("joint-on"); lane.querySelector(".joint")?.remove(); } };
-  return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : ""), "data-track": t.id }, head, lane,
+  const f = folderOf(t);
+  if (f) {
+    head.style.boxShadow = `inset 4px 0 0 ${rgb(f.color)}`;
+    head.querySelector(".namerow").append(h("span", { cls: "hidebtn", title: `Take out of ${f.name}`, onclick: () => d("track.remove_from_folder", { tracks: [t.id] }, "track header") }, "out"));
+  }
+  return h("div", { cls: "track" + (S.edit.selectedTracks.has(t.id) ? " sel" : "") + (f ? " member" : ""), "data-track": t.id }, head, lane,
     h("div", { cls: "resize", title: "Drag to resize (Alt: all selected tracks)", onmousedown: (e) => resizeDown(e, t) }));
 }
 
@@ -707,7 +754,7 @@ function renderMix() {
   const el = $("#center");
   el.className = "mixer";
   el.onwheel = null;
-  el.replaceChildren(...S.session.tracks.filter((t) => !t.hidden).map(strip));
+  el.replaceChildren(...S.session.tracks.filter((t) => !t.hidden && t.kind !== "Folder").map(strip));
 }
 
 // ---------------- floats, dialog, tabs, status ----------------
@@ -800,7 +847,7 @@ const KEYS = {
   F1: ["edit.mode", { mode: "shuffle" }], F2: ["edit.mode", { mode: "slip" }], F3: ["edit.mode", { mode: "spot" }], F4: ["edit.mode", { mode: "grid" }],
   F5: ["edit.tool", { tool: "zoom" }], F6: ["edit.tool", { tool: "pointer" }], F9: ["edit.tool", { tool: "scrubber" }],
   "C-=": ["window.toggle_mix_edit"], "C-z": ["edit.undo"], "C-S-Z": ["edit.redo"], "C-a": ["edit.select_all"], "C-]": ["view.zoom_in"], "C-[": ["view.zoom_out"],
-  "C-d": ["demo.debug.toggle"], "C-w": ["window.close"],
+  "C-d": ["demo.debug.toggle"], "C-g": ["track.move_to_new_folder"], "C-w": ["window.close"],
 };
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }

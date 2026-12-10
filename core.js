@@ -217,6 +217,58 @@ const Core = (() => {
       });
       return { height: p.height };
     },
+    // Folders are groups: a Folder track holds member tracks (t.folder = its id) and
+    // links them: edit (selection and clip edits) and mix (mute, solo).
+    "track.move_to_new_folder": (p = {}) => {
+      const ts = trackRefs(p).filter((t) => t.kind !== "Folder");
+      if (!ts.length) return { ok: false, note: "no track" };
+      snapshot("Move to New Folder");
+      const id = Math.max(...state.session.tracks.map((t) => t.id), ...state.session.tracks.flatMap((t) => t.clips.map((c) => c.id))) + 1;
+      const mixer = { ...structuredClone(ts[0].mixer), mute: false, solo: false, arm: false, inserts: [null, null, null, null, null], sends: [null, null, null, null, null] };
+      const f = { id, name: p.name || "Group " + (state.session.tracks.filter((t) => t.kind === "Folder").length + 1), kind: "Folder", format: "Mono",
+        color: ts[0].color, view: "blocks", height: "Mini", clips: [], open: true, link: { edit: true, mix: true }, mixer };
+      const at = state.session.tracks.indexOf(ts[0]);
+      state.session.tracks = state.session.tracks.filter((t) => !ts.includes(t));
+      state.session.tracks.splice(Math.min(at, state.session.tracks.length), 0, f, ...ts);
+      ts.forEach((t) => { t.folder = id; });
+      return { folder: id, tracks: ts.map((t) => t.id) };
+    },
+    "track.folder_toggle": (p = {}) => {
+      const [f] = trackRefs({ tracks: [p.track] });
+      if (!f || f.kind !== "Folder") return { ok: false, note: "not a folder" };
+      f.open = p.open ?? !f.open;
+      return { open: f.open };
+    },
+    "track.remove_from_folder": (p = {}) => {
+      const ts = trackRefs(p).filter((t) => t.folder);
+      if (!ts.length) return { ok: false, note: "no track in a folder" };
+      snapshot("Remove from Folder");
+      for (const t of ts) {
+        const fid = t.folder, tr = state.session.tracks;
+        delete t.folder;
+        tr.splice(tr.indexOf(t), 1);
+        const last = tr.reduce((i, x, k) => (x.id === fid || x.folder === fid ? k : i), -1);
+        tr.splice(last + 1, 0, t);
+        if (!tr.some((x) => x.folder === fid)) state.session.tracks = tr.filter((x) => x.id !== fid);
+      }
+      return { tracks: ts.map((t) => t.id) };
+    },
+    "track.ungroup": (p = {}) => {
+      const [f] = trackRefs({ tracks: [p.group] });
+      if (!f || f.kind !== "Folder") return { ok: false, note: "not a group" };
+      snapshot("Delete Group");
+      state.session.tracks.forEach((t) => { if (t.folder === f.id) delete t.folder; });
+      state.session.tracks = state.session.tracks.filter((t) => t !== f);
+      return {};
+    },
+    "track.group_modify": (p = {}) => {
+      const [f] = trackRefs({ tracks: [p.group] });
+      if (!f || f.kind !== "Folder") return { ok: false, note: "not a group" };
+      if (p.name) f.name = p.name;
+      if (p.edit !== undefined) f.link.edit = !!p.edit;
+      if (p.mix !== undefined) f.link.mix = !!p.mix;
+      return { edit: f.link.edit, mix: f.link.mix };
+    },
     // Demo only: fold a track to one row, or open it again.
     "track.collapse": (p) => {
       const ts = trackRefs(p), on = p.collapsed ?? !ts.every((t) => t.collapsed);
