@@ -1582,6 +1582,7 @@ function pickBlock(t, key) { PICKED.set(t.id, key); render(); }
 function chipDown(e, t, b) {
   if (e.button !== 0) return;
   e.preventDefault();
+  if (t.frozen) return pickBlock(t, blockKey(b));
   const chip = e.currentTarget, others = [...chip.parentElement.querySelectorAll(".blk[data-block]")].filter((x) => x !== chip);
   let to = null;
   follow(e, (dx, dy, ev) => {
@@ -1595,7 +1596,8 @@ function chipDown(e, t, b) {
   });
 }
 function chipMenu(e, t, b) {
-  e.preventDefault(); closeMenus(); openMenu = "dropdown";
+  e.preventDefault();
+  if (t.frozen) return; closeMenus(); openMenu = "dropdown";
   const run = (label, id, p = {}) => ({ label, on: false, run: () => d(id, { track: t.id, block: b.id, ...p }, "chain menu") });
   popup([{ label: "Rename…", on: false, run: () => valueBox("block name", b.name, (v) => d("chain.set", { track: t.id, block: b.id, name: v.trim() || b.name }, "chain menu")) },
     run(b.bypass ? "Enable" : "Bypass", "chain.set", { bypass: !b.bypass }), run("Duplicate", "chain.duplicate"), run("Remove", "chain.remove")], e.clientX, e.clientY, 0);
@@ -1608,6 +1610,7 @@ function addBlockItems(t) {
 function flatBox(t, at) {
   const { kind, flat, b, key } = at, k = CURVES[kind];
   if (t.auto?.[key]?.length) return h("span", { cls: "flat curved", title: "This block follows its curve" }, "curve");
+  if (t.frozen) return h("span", { cls: "flat curved", title: "Frozen" }, flatText(kind, flat));
   const set = (v) => { const value = Math.min(k.hi, Math.max(k.lo, kind === "mute" ? Math.round(v) : Math.round(v * 10) / 10));
     return b ? d("chain.set", { track: t.id, block: b.id, value }, "block value") : d("mix.volume", { tracks: [t.id], db: value }, "block value"); };
   return h("span", { cls: "flat", title: "Value of this block. Drag up or down; double-click to type", ondblclick: () => valueBox((b?.name || "Fader") + " value", String(flat), (v) => (Number.isFinite(+v) ? set(+v) : { ok: false })),
@@ -1625,10 +1628,13 @@ function autoBar() {
   if (!t) return [];
   const at = picked(t), off = t.mixer.automation === "Off";
   return [h("span", { cls: "info" }, h("i", { cls: "swatch", style: { background: rgb(t.color) } }), t.name),
+    t.frozen ? h("button", { cls: "tbtn thaw", title: "The track is frozen, and so is its automation", onclick: () => d("track.freeze", { tracks: [t.id], value: false }, "automation editor") }, "❄ Frozen · Unfreeze") : null,
     flatBox(t, at),
-    h("button", { cls: "tbtn" + (writes(t) ? " armed" : ""), title: "Automation mode (writes to the fader)", onmousedown: (e) => e.stopPropagation(),
+    h("button", { cls: "tbtn", disabled: !!t.frozen || (t.auto?.[at.key]?.length || 0) < 3, title: "Fit the curve (or the picked stretch) with fewer points", onclick: () => simplifyCurve(t, V.tolerance || "Medium") }, "Simplify"),
+    h("button", { cls: "tbtn", title: "Simplify tolerance", onmousedown: (e) => e.stopPropagation(), onclick: (e) => { e.stopPropagation(); choose(e, Object.keys(TOLERANCES), V.tolerance || "Medium", (v) => { V.tolerance = v; render(); }); } }, (V.tolerance || "Medium") + " ▾"),
+    h("button", { cls: "tbtn" + (writes(t) ? " armed" : ""), disabled: !!t.frozen, title: "Automation mode (writes to the fader)", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); choose(e, AUTO, t.mixer.automation, (v) => setAuto(t, v, "automation editor"), (v) => v.toLowerCase()); } }, (off ? "read" : t.mixer.automation.toLowerCase()) + " ▾"),
-    h("button", { cls: "tbtn bypass" + (off ? " on" : ""), title: "Ignore this track's automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation editor") }, "⏻")];
+    h("button", { cls: "tbtn bypass" + (off ? " on" : ""), disabled: !!t.frozen, title: "Ignore this track's automation", onclick: () => setAuto(t, off ? "Read" : "Off", "automation editor") }, "⏻")];
 }
 function stack(t) {
   const at = picked(t);
@@ -1638,11 +1644,53 @@ function stack(t) {
   // The signal goes down: an arrow between each step, with "+ Add" where a new block lands.
   const flow = () => h("span", { cls: "flow" }, "↓");
   return h("div", { cls: "ae-stack" }, ...chips.flatMap((c) => [c, flow()]),
-    h("button", { cls: "tbtn add", title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
+    h("button", { cls: "tbtn add", disabled: !!t.frozen, title: "Add a block before the fader", onmousedown: (e) => e.stopPropagation(),
       onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menuAt(addBlockItems(t), r.right, r.top); } }, "+ Add"),
     flow(),
     h("button", { cls: "tbtn param blk last" + (at.key === "volume" ? " on" : "") + dot("volume"), title: "The track's volume: always last", onclick: () => pickBlock(t, "volume") }, "Fader"));
 }
+// Points picked with the selection box. Tied to the very list they index: any edit or undo
+// replaces it, which drops the selection.
+let PICKS = null; // { pts, idx: Set }
+const picks = (pts) => (PICKS && PICKS.pts === pts ? PICKS.idx : new Set());
+// Simplify: fit as few bent segments as stay within the tolerance (a share of the range).
+const TOLERANCES = { Fine: 0.01, Medium: 0.03, Coarse: 0.08 };
+function simplify(pts, span, tol) {
+  const val = (t) => curveAt(pts, t, 0, span);
+  const fit = (a, b) => {
+    const A = pts[a], B = pts[b], mid = (A.t + B.t) / 2;
+    const c = Math.max(-1, Math.min(1, 2 * (val(mid) - (A.v + B.v) / 2) / span));
+    const seg = [{ ...A, c }, B], times = [];
+    for (let i = 1; i < 32; i++) times.push(A.t + (B.t - A.t) * i / 32);
+    for (let i = a + 1; i < b; i++) times.push(pts[i].t);
+    const worst = Math.max(0, ...times.map((t) => Math.abs(curveAt(seg, t, 0, span) - val(t))));
+    if (b - a < 2) return [{ ...A }];
+    if (worst <= tol * span) return [{ ...A, c: +c.toFixed(3) }];
+    let split = a + 1, far = -1;
+    for (let i = a + 1; i < b; i++) { const e = Math.abs(curveAt(seg, pts[i].t, 0, span) - pts[i].v); if (e > far) { far = e; split = i; } }
+    return [...fit(a, split), ...fit(split, b)];
+  };
+  return pts.length < 3 ? pts : [...fit(0, pts.length - 1), { ...pts[pts.length - 1] }];
+}
+// The picked stretch when three points or more are picked, else the whole curve.
+function simplifyCurve(t, name) {
+  const at = picked(t), pts = t.auto?.[at.key] || [], k = CURVES[at.kind], idx = [...picks(pts)].sort((a, b) => a - b);
+  const [a, b] = idx.length >= 3 ? [idx[0], idx[idx.length - 1]] : [0, pts.length - 1];
+  const part = simplify(pts.slice(a, b + 1), k.hi - k.lo, TOLERANCES[name]);
+  d("automation.lane_set", { track: t.id, param: at.key, points: [...pts.slice(0, a), ...part, ...pts.slice(b + 1)], label: "Simplify Curve" }, "automation editor");
+}
+function deletePicked() {
+  const t = autoTrack(), at = t && picked(t), pts = t?.auto?.[at.key], idx = pts && picks(pts);
+  if (V.bottom !== "automation" || V.window !== "edit" || t.frozen || !idx?.size) return false;
+  d("automation.lane_set", { track: t.id, param: at.key, points: pts.filter((_, i) => !idx.has(i)), label: "Delete Points" }, "automation editor");
+  return true;
+}
+addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input")) return;
+  const del = (e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.altKey;
+  if (del && deletePicked()) { e.preventDefault(); e.stopImmediatePropagation(); }
+  else if (e.key === "Escape" && PICKS && V.bottom === "automation") { PICKS = null; render(); }
+}, true);
 // Behind a gain curve: the other gain curves, faintly, and their sum where it means something,
 // that is between plug-ins (order matters across them).
 function drawGains(lane, t, at) {
@@ -1671,7 +1719,7 @@ function autoBox() {
   const t = autoTrack();
   if (!t) return h("div", {});
   const param = picked(t).kind, k = CURVES[param];
-  return h("div", { cls: "autoed" + (t.mixer.automation === "Off" ? " bypassed" : "") },
+  return h("div", { cls: "autoed" + (t.mixer.automation === "Off" ? " bypassed" : "") + (t.frozen ? " frozen" : "") },
     h("div", { cls: "ae-left" }, stack(t), h("div", { cls: "ae-scale" }, ...TICKS[param].map(([v, label]) => h("span", { style: { top: autoY(k, v) } }, label)))),
     h("div", { cls: "lane auto-lane" }, ...TICKS[param].map(([v]) => h("div", { cls: "ae-line" + (v === 0 ? " zero" : ""), style: { top: autoY(k, v) } }))));
 }
@@ -1695,19 +1743,37 @@ function drawAutoEditor() {
   const cv = makeCurve({ host: lane, kind: param, pts: t.auto?.[at0.key] || [], def: at0.flat, top: AE_PAD, h: lane.clientHeight - AE_PAD * 2, width: lane.clientWidth, toX: sx, toT: (x) => Math.max(0, Math.round(xs(x))),
     t0: 0, t1: Infinity, commit: (p, label) => d("automation.lane_set", { track: t.id, param: at0.key, points: param === "mute" ? p.map((q) => ({ ...q, v: Math.round(q.v), c: 0 })) : p, label }, "automation editor") });
   const at = (e) => { const b = lane.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  const k = CURVES[param], yOf = (v) => AE_PAD + (k.hi - v) / (k.hi - k.lo) * (lane.clientHeight - AE_PAD * 2);
+  const mark = (idx) => lane.querySelectorAll(".curve:not(.gains) circle.pt").forEach((c, i) => c.classList.toggle("sel", idx.has(i)));
+  mark(picks(t.auto?.[at0.key]));
   lane.onmousedown = (e) => {
     if (e.button !== 0) return;
-    const [x, y] = at(e), hh = cv.hit(x, y);
+    const [x, y] = at(e), hh = t.frozen ? null : cv.hit(x, y);
     if (e.altKey && !hh) return scrub(e, "Alt-drag on automation"); // Alt-click a point deletes it
-    cv.down(e, x, y, hh); // on empty space a drag draws freehand, and a click places the playhead
-    if (!hh) follow(e, () => {}, (ok, moved) => {
-      if (!ok || moved) return;
+    // A point or the line: edit it. Empty space: a drag draws a selection box (Shift: draws
+    // freehand), and a click places the playhead.
+    if (hh || (e.shiftKey && !t.frozen)) return cv.down(e, x, y, hh);
+    e.preventDefault();
+    const band = h("div", { cls: "ae-band" }), pts = t.auto?.[at0.key] || [];
+    let idx = new Set();
+    follow(e, (dx, dy) => {
+      if (t.frozen) return;
+      const x1 = Math.min(x, x + dx), x2 = Math.max(x, x + dx), y1 = Math.min(y, y + dy), y2 = Math.max(y, y + dy);
+      Object.assign(band.style, { left: x1 + "px", top: y1 + "px", width: x2 - x1 + "px", height: y2 - y1 + "px" });
+      lane.append(band);
+      idx = new Set(pts.map((p, i) => i).filter((i) => { const px = sx(pts[i].t), py = yOf(pts[i].v); return px >= x1 && px <= x2 && py >= y1 && py <= y2; }));
+      mark(idx);
+    }, (ok, moved) => {
+      band.remove();
+      if (!ok) return mark(picks(pts));
+      if (moved) { PICKS = { pts, idx }; return mark(idx); }
+      PICKS = null; mark(new Set());
       const to = Math.max(0, snap(xs(x)));
       if (S.transport.playing) d("transport.locate", { at: to }, "automation editor");
       else selectRange([t.id], to, to, "automation editor");
     });
   };
-  lane.onmousemove = (e) => { const hh = cv.hit(...at(e)); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
+  lane.onmousemove = (e) => { const hh = t.frozen ? null : cv.hit(...at(e)); lane.style.cursor = !hh ? "crosshair" : hh.type === "line" ? "copy" : "grab"; };
   box.onwheel = (e) => {
     if (e.target.closest(".ae-stack")) return; // a tall stack scrolls
     e.preventDefault();

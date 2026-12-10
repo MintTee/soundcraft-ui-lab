@@ -474,3 +474,9 @@ button { font: inherit; color: inherit; }
 .ae-stack .add { justify-content: center; border-style: dashed; color: var(--text-dim); }
 .ae-scale { flex: none; width: 44px; }
 .ae-scale span { right: 4px; }
+.autoed .curve circle.pt.sel { fill: #fff; stroke: #ffd27f; stroke-width: 2; r: 5px; }
+.ae-band { position: absolute; border: 1px solid #8cc4ff; background: #8cc4ff22; pointer-events: none; z-index: 3; }
+.autoed.frozen .auto-lane { background: #1b2630; cursor: default; }
+.autoed.frozen .curve path { stroke: #8fd4ff; opacity: .5; } .autoed.frozen .curve circle { display: none; }
+.bottom .mtools .tbtn.thaw { color: #8fd4ff; border-color: #34708f; }
+.bottom .mtools .tbtn:disabled { opacity: .4; cursor: default; }

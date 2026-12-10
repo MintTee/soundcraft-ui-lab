@@ -644,6 +644,7 @@ const Core = (() => {
     "automation.lane_set": (p = {}) => {
       const [t] = trackRefs({ tracks: [p.track] });
       if (!t) return { ok: false, note: "no track" };
+      if (t.frozen) return { ok: false, note: "frozen" };
       snapshot(p.label || "Automation");
       t.auto = { ...(t.auto || {}), [p.param]: p.points.map((x) => ({ t: Math.round(x.t), v: +x.v.toFixed(2), c: +(x.c || 0).toFixed(3) })).sort((a, b) => a.t - b.t) };
       return { track: t.id, param: p.param, points: t.auto[p.param].length };
@@ -716,6 +717,7 @@ const Core = (() => {
   function withChain(p, label, edit) {
     const [t] = trackRefs({ tracks: [p.track] });
     if (!t) return { ok: false, note: "no track" };
+    if (t.frozen) return { ok: false, note: "frozen" };
     const i = chainOf(t).findIndex((b) => b.id === p.block);
     if (p.block !== undefined && i < 0) return { ok: false, note: "no such block" };
     snapshot(label);
