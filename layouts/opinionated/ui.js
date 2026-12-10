@@ -207,7 +207,7 @@ function renderEdit() {
   const el = $("#center");
   el.className = "edit";
   const spBar = Core.samplesPerBar();
-  const width = el.clientWidth - 150 || 1000;
+  const width = el.clientWidth - 164 || 1000;
   const lastBar = Math.ceil(xs(width) / spBar) + 1;
   const pxBar = spBar / S.view.samplesPerPx;
   const barStep = Math.max(1, 2 ** Math.ceil(Math.log2(55 / pxBar)));
@@ -240,10 +240,20 @@ function renderEdit() {
   const tracks = h("div", { cls: "tracks-scroll", id: "tracks-scroll" }, ...trackRows(grid));
   const total = Core.sessionEnd() * 1.3;
   const thumb = h("div", { cls: "thumb", style: { left: 150 + (V.scrollX / total) * width + "px", width: Math.max(30, (xs(width) - V.scrollX) / total * width) + "px" } });
-  el.replaceChildren(rulers, tracks, h("div", { cls: "hscroll" }, thumb));
+  const [vScale, hScale] = editScales();
+  el.replaceChildren(rulers, tracks, h("div", { cls: "hrow" }, h("div", { cls: "hscroll" }, thumb), hScale), vScale);
   tracks.scrollTop = V.scrollY || 0;
   tracks.onscroll = () => { V.scrollY = tracks.scrollTop; };
   el.onwheel = (e) => {
+    // Ctrl+Shift+wheel: all tracks one height step up or down.
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+      e.preventDefault();
+      heightWheel += (e.deltaY || e.deltaX) * (e.deltaMode ? 20 : 1);
+      if (Math.abs(heightWheel) < 50) return;
+      const dir = heightWheel < 0 ? 1 : -1;
+      heightWheel = 0;
+      return bumpTracks(dir, "Ctrl+Shift+wheel", e.clientY);
+    }
     // Ctrl+wheel or a trackpad pinch: smooth zoom around the pointer.
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAround(e.clientX, Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002)), "wheel"); return; }
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); V.scrollX = Math.max(0, V.scrollX + (e.deltaX || e.deltaY) * S.view.samplesPerPx); render(); }
@@ -559,6 +569,62 @@ function zoomAround(clientX, factor, src) {
   V.scrollX = Math.max(0, at - (px - X0) * spp);
   d("view.zoom_to", { samples_per_px: Math.round(spp) }, src);
 }
+// ---- Zoom scales ----
+// A graduated strip per zoom axis; the knob shows the level, click or drag sets it.
+// Horizontal: left = out, right = in. Vertical: bottom = out, top = in.
+function zoomScale(vertical, frac, set, title) {
+  const knob = h("div", { cls: "knob" });
+  const el = h("div", { cls: "zscale " + (vertical ? "v" : "h"), title }, knob);
+  place(el, frac);
+  el.onmousedown = (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = el.getBoundingClientRect();
+    const at = (ev) => Math.min(1, Math.max(0, vertical ? (r.bottom - 4 - ev.clientY) / (r.height - 8) : (ev.clientX - r.left - 4) / (r.width - 8)));
+    set(at(e));
+    follow(e, (dx, dy, ev) => set(at(ev)), () => {});
+  };
+  return el;
+}
+function place(el, frac) {
+  const k = el.firstChild, pct = Math.min(1, Math.max(0, frac)) * 100;
+  if (el.classList.contains("v")) k.style.bottom = `calc(${pct}% - ${pct * 0.08}px)`;
+  else k.style.left = `calc(${pct}% - ${pct * 0.08}px)`;
+}
+const logFrac = (v, lo, hi) => Math.log(v / lo) / Math.log(hi / lo);
+const logVal = (f, lo, hi) => lo * (hi / lo) ** f;
+const SPP_MIN = 20, SPP_MAX = 40000;
+// Track heights move along SNAPS: one step per bump, each track from its own height.
+const nearLevel = (px) => SNAPS.reduce((best, v, i) => (Math.abs(v - px) < Math.abs(SNAPS[best] - px) ? i : best), 0);
+function setHeights(pairs, src) {
+  const by = new Map();
+  for (const [t, px] of pairs) if (px !== trackHeight(t)) by.set(px, [...(by.get(px) || []), t.id]);
+  for (const [height, tracks] of by) d("track.height", { tracks, height }, src);
+}
+function bumpTracks(dir, src, clientY) {
+  const row = clientY === undefined ? null : [...document.querySelectorAll("#tracks-scroll .track")].find((r) => r.getBoundingClientRect().bottom > clientY);
+  const id = row?.dataset.track, top0 = row?.getBoundingClientRect().top;
+  setHeights(visTracks().map((t) => {
+    const px = trackHeight(t), next = dir > 0 ? SNAPS.find((v) => v > px) : [...SNAPS].reverse().find((v) => v < px);
+    return [t, next ?? px];
+  }), src);
+  // Keep the track under the pointer where it was.
+  const after = id && document.querySelector(`#tracks-scroll .track[data-track="${id}"]`), sc = $("#tracks-scroll");
+  if (after && sc) { sc.scrollTop += after.getBoundingClientRect().top - top0; V.scrollY = sc.scrollTop; }
+}
+let heightWheel = 0; // trackpads send many small deltas: one bump per ~50 px
+function editScales() {
+  const vis = visTracks();
+  const level = vis.reduce((a, t) => a + nearLevel(trackHeight(t)), 0) / (vis.length || 1);
+  return [
+    zoomScale(true, level / (SNAPS.length - 1), (f) => setHeights(visTracks().map((t) => [t, SNAPS[Math.round(f * (SNAPS.length - 1))]]), "height scale"),
+      "Track height (Ctrl+Shift+wheel, Ctrl+Shift+Up/Down)"),
+    zoomScale(false, 1 - logFrac(S.view.samplesPerPx, SPP_MIN, SPP_MAX), (f) => {
+      const lane = document.querySelector("#tracks-scroll .lane") || $(".ruler-lanes"), r = lane.getBoundingClientRect();
+      zoomAround(r.left + r.width / 2, logVal(1 - f, SPP_MIN, SPP_MAX) / S.view.samplesPerPx, "time scale");
+    }, "Time zoom (Ctrl+wheel, Ctrl+[ / Ctrl+])"),
+  ];
+}
 // Drag on the rulers: up/down zooms around where the drag started, sideways scrolls.
 // Scrub: the playhead follows the pointer (the real app plays the audio under it). Alt-drag on
 // the rulers or the tracks always scrubs; dragging the playhead scrubs when "Scrub on drag" is
@@ -726,7 +792,7 @@ function renderBottom() {
     tools = [h("b", {}, "MIDI EDITOR"), h("span", { cls: "info" }, `${t.name}${c ? " · " + c.name : ""} · ${c ? c.notes.length : 0} notes · ${MX.sel.size} selected · click empty: add (none selected) · Shift-drag: select · double-click: delete`),
       b("Reverse Notes", "midi.reverse"), b("Invert Pitches", "midi.invert"), b("Double Length", "midi.double_length"), b("Halve Length", "midi.halve_length"),
       b("Quantize", "event.quantize"), b("Vel +10", "event.change_velocity", { delta: 10 }), b("Vel −10", "event.change_velocity", { delta: -10 }), b("Legato", "event.change_duration")];
-    content = h("canvas", { id: "roll" });
+    content = rollBox();
   } else if (V.bottom === "memory") {
     tools = [h("b", {}, "MEMORY LOCATIONS"), h("span", { cls: "info" }, ""), tbtn("+ New", "markers.add")];
     content = h("table", { cls: "ptable" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Name"), h("th", {}, "Location"), h("th", {}, "Min:Secs")),
@@ -873,11 +939,11 @@ const drawAutoLanes = () => document.querySelectorAll("#tracks-scroll .auto-lane
 // after a click in the editor. Ctrl+wheel zooms time, Ctrl+Shift+wheel zooms pitch; drag the
 // piano keys up/down to zoom pitch. Drag across the velocity lane to paint; Shift: a ramp.
 const MX = { clip: null, sel: new Set(), zx: 0, zy: 12, top: 76, scroll: 0, lastLen: 240, clipboard: null, focus: false, live: null, box: null };
-const KB = 50, VEL_H = 70;
+const KB = 50, VEL_H = 70, RUL = 16;
 const tx = (tick) => KB + (tick - MX.scroll) * MX.zx;
 const xt = (x) => (x - KB) / MX.zx + MX.scroll;
-const py = (p) => (MX.top - p) * MX.zy;
-const yp = (y) => Math.ceil(MX.top - y / MX.zy);
+const py = (p) => RUL + (MX.top - p) * MX.zy;
+const yp = (y) => Math.ceil(MX.top - (y - RUL) / MX.zy);
 const gridT = () => 3840 / +S.edit.grid.split("/")[1].split(" ")[0];
 const snapT = (t) => (S.edit.gridOn ? Math.round(t / gridT()) * gridT() : Math.round(t));
 const floorT = (t) => (S.edit.gridOn ? Math.floor(t / gridT()) * gridT() : Math.round(t));
@@ -919,7 +985,7 @@ function drawRoll() {
   if (MX.clip !== c.id) { // a new clip: fit its pitch range in view
     MX.clip = c.id; MX.sel = new Set(); MX.scroll = 0; MX.zx = 0;
     const ps = c.notes.map((n) => n[0]), lo = Math.min(60, ...ps) - 2, hi = Math.max(72, ...ps) + 2;
-    MX.zy = Math.min(20, Math.max(5, rollH / (hi - lo + 1))); MX.top = hi;
+    MX.zy = Math.min(20, Math.max(5, (rollH - RUL) / (hi - lo + 1))); MX.top = hi;
   }
   if (!MX.zx) MX.zx = (W - KB) / (960 * 4 * 8);
   const lenT = Math.round(c.length / Core.samplesPerBeat() * 960);
@@ -943,7 +1009,30 @@ function drawRoll() {
     const vh = (vel / 127) * (VEL_H - 8);
     if (x >= KB) { g.fillRect(x, rollH + VEL_H - vh, 2, vh); g.beginPath(); g.arc(x + 1, rollH + VEL_H - vh, 2.5, 0, 7); g.fill(); }
   });
+  drawRollRuler(g, W);
+  const [vs, hs] = [$(".rollwrap .zscale.v"), $(".rollwrap .zscale.h")];
+  if (vs) place(vs, logFrac(MX.zy, 4, 40));
+  if (hs) place(hs, logFrac(MX.zx, 0.005, 2));
   if (MX.box) { const [a, b, x2, y2] = MX.box; g.strokeStyle = "#8cc4ff"; g.fillStyle = "#8cc4ff22"; g.fillRect(a, b, x2 - a, y2 - b); g.strokeRect(a + 0.5, b + 0.5, x2 - a, y2 - b); }
+}
+// Bars along the top of the roll (counted from the clip start).
+function drawRollRuler(g, W) {
+  g.fillStyle = "#333"; g.fillRect(0, 0, W, RUL);
+  const beat = 960, every = [beat, 3840, 3840 * 2, 3840 * 4, 3840 * 8, 3840 * 16].find((v) => v * MX.zx >= 40) || 3840 * 32;
+  g.font = "10px sans-serif";
+  for (let q = Math.floor(MX.scroll / every) * every; tx(q) < W; q += every) {
+    if (tx(q) < KB) continue;
+    g.fillStyle = "#777"; g.fillRect(tx(q), q % 3840 ? 10 : 3, 1, RUL);
+    g.fillStyle = "#ddd"; g.fillText(q % 3840 ? `${Math.floor(q / 3840) + 1}|${(q % 3840) / beat + 1}` : String(q / 3840 + 1), tx(q) + 3, 11);
+  }
+}
+// The roll and its two zoom scales.
+function rollBox() {
+  const zoomPitch = (f) => { const rows = ($("#roll").height - RUL - (MX.velLane ? VEL_H : 0)) / 2, mid = MX.top - rows / MX.zy; MX.zy = logVal(f, 4, 40); MX.top = mid + rows / MX.zy; drawRoll(); };
+  const zoomTime = (f) => { const half = ($("#roll").width - KB) / 2, mid = MX.scroll + half / MX.zx; MX.zx = logVal(f, 0.005, 2); MX.scroll = Math.max(0, mid - half / MX.zx); drawRoll(); };
+  return h("div", { cls: "rollwrap" }, h("div", { cls: "rollhold" }, h("canvas", { id: "roll" })),
+    zoomScale(true, 0.5, zoomPitch, "Pitch zoom (Ctrl+Shift+wheel, or drag the piano keys)"), h("div"),
+    zoomScale(false, 0.5, zoomTime, "Time zoom (Ctrl+wheel, or drag the ruler)"));
 }
 // New MIDI clips: from a time selection (Enter, right-click, Ctrl+K "New MIDI Clip"), by a
 // double-click on an empty instrument lane (one bar), or from the empty MIDI Editor. The new
@@ -969,9 +1058,14 @@ function rollDown(e) {
   if (!pc) { const t = midiTrack(), bar = Core.samplesPerBar(); return t && newMidiClip(t.id, Math.floor(S.transport.playhead / bar) * bar, null, "midi editor"); }
   const [, c] = pc, cv = e.currentTarget, r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, rollH = cv.height - VEL_H;
   const notes = c.notes.map((n) => [...n]), redraw = () => drawRoll();
+  if (y < RUL) { // the ruler: drag up/down zooms time, sideways scrolls, double-click fits the clip
+    if (e.detail === 2) { MX.scroll = 0; MX.zx = (cv.width - KB) / Math.max(960, c.length / Core.samplesPerBeat() * 960); return redraw(); }
+    const zx0 = MX.zx, t0 = xt(x);
+    return follow(e, (dx, dy) => { MX.zx = Math.min(2, Math.max(0.005, zx0 * Math.exp(dy * 0.01))); MX.scroll = Math.max(0, t0 - (x + dx - KB) / MX.zx); redraw(); }, () => {});
+  }
   if (x < KB && y < rollH) { // piano keys: drag up/down zooms pitch around the start
-    const zy0 = MX.zy, p0 = MX.top - y / zy0;
-    return follow(e, (dx, dy) => { MX.zy = Math.min(40, Math.max(4, zy0 * Math.exp(-dy * 0.01))); MX.top = p0 + y / MX.zy; redraw(); }, () => {});
+    const zy0 = MX.zy, p0 = MX.top - (y - RUL) / zy0;
+    return follow(e, (dx, dy) => { MX.zy = Math.min(40, Math.max(4, zy0 * Math.exp(-dy * 0.01))); MX.top = p0 + (y - RUL) / MX.zy; redraw(); }, () => {});
   }
   if (y >= rollH) return velPaint(e, c, notes, x, y, rollH);
   const hit = noteAt(notes, x, y), dbl = e.detail === 2;
@@ -1041,8 +1135,8 @@ function velPaint(e, c, notes, x0, y0, rollH) {
 }
 function rollWheel(e) {
   e.preventDefault();
-  const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, k = Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.002));
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey) { const p0 = MX.top - y / MX.zy; MX.zy = Math.min(40, Math.max(4, MX.zy / k)); MX.top = p0 + y / MX.zy; }
+  const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, k = Math.exp((e.deltaY || e.deltaX) * (e.deltaMode ? 0.05 : 0.002));
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey) { const p0 = MX.top - (y - RUL) / MX.zy; MX.zy = Math.min(40, Math.max(4, MX.zy / k)); MX.top = p0 + (y - RUL) / MX.zy; }
   else if (e.ctrlKey || e.metaKey) { const t0 = xt(x); MX.zx = Math.min(2, Math.max(0.005, MX.zx / k)); MX.scroll = Math.max(0, t0 - (x - KB) / MX.zx); }
   else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) MX.scroll = Math.max(0, MX.scroll + (e.deltaX || e.deltaY) / MX.zx);
   else MX.top = Math.min(127, Math.max(10, MX.top - Math.sign(e.deltaY) * 2));
@@ -1407,6 +1501,9 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     d("edit.select", { tracks: visTracks().map((x) => x.id) }, "key C-a (tracks)");
     return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && V.window === "edit") {
+    e.preventDefault(); bumpTracks(e.key === "ArrowUp" ? 1 : -1, "key " + e.key); return;
   }
   const k = (e.ctrlKey || e.metaKey ? "C-" : "") + (e.shiftKey && (e.ctrlKey || e.metaKey) ? "S-" : "") + e.key;
   const m = KEYS[k] || KEYS[e.key.length > 1 || !e.ctrlKey ? e.key : ""];

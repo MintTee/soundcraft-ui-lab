@@ -124,7 +124,7 @@ button { font: inherit; color: inherit; }
 .groups .list-row { padding-left: 32px; }
 
 /* ---- edit window ---- */
-.edit { display: grid; grid-template-rows: auto 1fr 12px; min-width: 0; min-height: 0; background: var(--timeline); position: relative; }
+.edit { display: grid; grid-template-rows: auto 1fr 14px; grid-template-columns: minmax(0, 1fr) 14px; min-width: 0; min-height: 0; background: var(--timeline); position: relative; }
 .rulers { display: grid; grid-template-columns: var(--header-w) 1fr; font-size: 12px; }
 .ruler-labels { background: var(--panel); text-align: right; font-weight: 600; }
 .ruler-labels div { height: 18px; padding-right: 6px; line-height: 18px; }
@@ -343,3 +343,19 @@ button { font: inherit; color: inherit; }
 .debug .t { color: #6c7a89; } .debug .s { color: #c792ea; } .debug .i { color: #82aaff; } .debug .p { color: #c3e88d; } .debug .r { color: #9aa; } .debug .r.miss { color: #f78c6c; }
 .debug .n { color: #f0c419; }
 .tooltip { position: fixed; background: #111; border: 1px solid #555; padding: 3px 7px; border-radius: 3px; font-size: 12px; pointer-events: none; z-index: 200; }
+
+/* Zoom scales: a graduated strip per zoom axis. */
+.edit > .rulers { grid-column: 1 / -1; }
+.edit > .tracks-scroll { grid-column: 1; grid-row: 2; }
+.edit > .zscale.v { grid-column: 2; grid-row: 2; }
+.edit > .hrow { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) 160px; min-width: 0; }
+.zscale { position: relative; background-color: #222; cursor: pointer; user-select: none; }
+.zscale.h { background-image: repeating-linear-gradient(90deg, #666 0 1px, transparent 1px calc((100% - 9px) / 10)); background-size: calc(100% - 8px) 60%; background-position: 4px 50%; background-repeat: no-repeat; }
+.zscale.v { background-image: repeating-linear-gradient(0deg, #666 0 1px, transparent 1px calc((100% - 6px) / 5)); background-size: 60% calc(100% - 8px); background-position: 50% 4px; background-repeat: no-repeat; }
+.zscale .knob { position: absolute; background: #8cc4ff; border-radius: 2px; pointer-events: none; }
+.zscale.h .knob { top: 1px; bottom: 1px; width: 8px; }
+.zscale.v .knob { left: 1px; right: 1px; height: 8px; }
+.rollwrap { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) 14px; grid-template-rows: minmax(0, 1fr) 14px; }
+.rollhold { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.rollhold canvas { position: absolute; left: 0; top: 0; }
+.rollwrap > .zscale.h { justify-self: end; width: 160px; }
