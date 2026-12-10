@@ -215,6 +215,38 @@ function about(n) {
   if (n.type === "envelope") { const c = M.soundIn(n.id)[0]; return c ? "of " + M.label(M.owner(M.node(c.from)) || M.node(c.from)) : "no input"; }
   return null;
 }
+function automationPreview(n) {
+  const link = gr().cables.find((c) => c.from === n.id && c.param && !c.fromParam);
+  if (!link) return null;
+  const target = M.node(link.to);
+  const [lo, hi, unit] = M.range(target, link.param);
+  const scale = unit === "pan" ? 100 : 1, min = lo * scale, span = (hi - lo) * scale;
+  const clips = S.session.tracks.flatMap((t) => t.clips);
+  const overrides = clips.filter((c) => c.automation?.[n.id]?.length);
+  if (!n.points.length && !overrides.length) return null;
+  const duration = Math.max(1, n.points.at(-1)?.t ?? 0, ...clips.map((c) => c.start + c.length));
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "ga-preview");
+  svg.setAttribute("viewBox", "0 0 96 16");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", overrides.length ? "Arrangement and clip automation preview" : "Arrangement automation preview");
+  const plot = (points, start, length, cls) => {
+    const samples = Math.max(2, Math.ceil(96 * length / duration));
+    const coords = Array.from({ length: samples + 1 }, (_, i) => {
+      const t = i / samples * length;
+      const v = unit === "on" ? (points.findLast((p) => p.t <= t) || points[0]).v : curveAt(points, t, 0, span);
+      return [(start + t) / duration * 96, 14 - 12 * Math.min(1, Math.max(0, (v - min) / span))];
+    });
+    const trace = document.createElementNS(SVGNS, "polyline");
+    trace.setAttribute("class", cls);
+    trace.setAttribute("points", coords.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" "));
+    svg.append(trace);
+  };
+  if (n.points.length) plot(n.points, 0, duration, overrides.length ? "ga-preview-reference" : "");
+  for (const clip of overrides) plot(clip.automation[n.id], clip.start, clip.length, "ga-preview-clip");
+  return svg;
+}
 function nodeEl(n) {
   if (n.type === "device") return deviceEl(n);
   const bus = stackBus(n);
@@ -231,6 +263,7 @@ function nodeEl(n) {
     h("div", { cls: "ghead" }, n.type === "bus" || n.type === "master" ? h("b", { cls: "gsigma", title: "Adds its inputs" }, "Σ") : auto ? h("b", { cls: "ga-badge", title: "Automation" }, "A") : null, h("span", { cls: "gname" }, M.label(n)),
       sub && !auto ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null),
     auto ? h("div", { cls: "ga-description" }, sub) : null,
+    auto ? automationPreview(n) : null,
     h("div", { cls: "gfoot" }, ...(n.type === "monitor" ? [btn("inp", "I", n.amount > 0, "Toggle input monitoring", () => toggle([n], "node")), M.outOf(n) === "sound" ? actBar(n) : null] : type.acts ? [actBar(n)] : smbOf(n))),
     shown.length || lost.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p)),
       ...lost.map((p) => h("span", { cls: "gparam broken", "data-node": n.id, "data-param": p, title: `${n.name} has no ${p}: right-click its cable to remove it` }, p))) : null,
