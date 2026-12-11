@@ -220,6 +220,22 @@ function automationClips(n) {
     .map((clip) => ({ track, clip })))
     .sort((a, b) => a.clip.start - b.clip.start);
 }
+function automationClipControl(clips) {
+  const stop = (e) => e.stopPropagation();
+  if (!clips.length) return null;
+  if (clips.length === 1) {
+    const [{ track, clip }] = clips;
+    return h("button", { cls: "ga-clips", title: `Jump to ${clip.name} on ${track.name}`, onmousedown: stop, ondblclick: stop,
+      onclick: () => gotoClip(track, clip, "automation clips") }, clip.name);
+  }
+  return h("select", { cls: "ga-clips", "aria-label": "Jump to a linked clip", onmousedown: stop, ondblclick: stop,
+    onchange: (e) => {
+      const selected = clips[e.currentTarget.selectedIndex - 1];
+      if (selected) gotoClip(selected.track, selected.clip, "automation clips");
+    } },
+    h("option", { disabled: true, selected: true }, `${clips.length} linked clips`),
+    ...clips.map(({ track, clip }) => h("option", {}, `${clip.name} · ${track.name} · ${barsText(clip.start)}`)));
+}
 function about(n) {
   if (n.type === "mic") return n.unplugged ? "unplugged" : n.active ? "Signal on" : null;
   if (n.type === "automation") {
@@ -292,6 +308,7 @@ function nodeEl(n) {
       sub && !auto ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null),
     auto ? h("div", { cls: "ga-description" }, sub) : null,
     auto ? automationPreview(n, clips) : null,
+    automationClipControl(clips),
     h("div", { cls: "gfoot" }, ...(n.type === "monitor" ? [btn("inp", "I", n.amount > 0, "Toggle input monitoring", () => toggle([n], "node")), M.outOf(n) === "sound" ? actBar(n) : null] : type.acts ? [actBar(n)] : smbOf(n))),
     shown.length || lost.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p)),
       ...lost.map((p) => h("span", { cls: "gparam broken", "data-node": n.id, "data-param": p, title: `${n.name} has no ${p}: right-click its cable to remove it` }, p))) : null,
@@ -1337,7 +1354,7 @@ function dockCard(key, section) {
 function nodeCard(n) {
   const owner = M.trackOf(M.owner(n)), auto = n.type === "automation";
   const clips = auto ? automationClips(n) : [];
-  const controls = auto ? [automationPreview(n, clips), h("span", { cls: "ga-description" }, about(n))] : M.params(n).map((param) => {
+  const controls = auto ? [automationPreview(n, clips), h("span", { cls: "ga-description" }, about(n)), automationClipControl(clips)] : M.params(n).map((param) => {
     const [min, max, unit] = M.range(n, param);
     const value = base(n, param), out = h("output", {}, fmt(unit, value));
     return h("label", { cls: "gdock-control" }, h("span", {}, M.paramName(n, param)), out,

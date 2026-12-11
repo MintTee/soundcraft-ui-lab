@@ -710,6 +710,8 @@ button.hb.rec { padding: 0; }
 .ga-preview-head { stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1px #000); }
 .ga-preview .ga-preview-reference { opacity: .35; }
 .ga-preview .ga-preview-clip { stroke: #ffd27f; }
+.ga-clips { align-self: flex-start; display: block; max-width: 100%; color: #ffd27f; background: #222126; border: 1px solid #6f6143; border-radius: 3px; padding: 2px 4px; font-size: 10px; cursor: pointer; }
+.gnode .ga-clips { max-width: 144px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gdock-head .tbtn { flex: none; }
 .gdock-section { display: flex; flex: none; flex-direction: column; min-width: 154px; padding: 0 5px 4px; background: #181b20; border: 1px solid var(--line); border-radius: 4px; }
 .gdock-section-name { align-self: flex-start; background: none; border: 0; color: var(--text-dim); padding: 3px 4px; cursor: pointer; font-size: 11px; }

@@ -2670,18 +2670,18 @@ function runCommand(it) {
   if (r && r.note === "not mocked in demo" && /(\.\.\.|…)$/.test(it.label)) { V.dialog = { title: it.label.replace(/(\.\.\.|…)$/, ""), id: it.id }; render(); }
 }
 // Show a track: unhide it, open its folder, scroll it into view.
-function reveal(t) {
-  if (t.hidden) d("track.hide", { tracks: [t.id], hidden: false }, "search");
+function reveal(t, source = "search") {
+  if (t.hidden) d("track.hide", { tracks: [t.id], hidden: false }, source);
   const f = folderOf(t);
-  if (f && !f.open) d("track.folder_toggle", { track: f.id, open: true }, "search");
-  if (V.window !== "edit") d("window.edit", {}, "search");
+  if (f && !f.open) d("track.folder_toggle", { track: f.id, open: true }, source);
+  if (V.window !== "edit") d("window.edit", {}, source);
 }
 const scrollToRow = (t) => document.querySelector(`#tracks-scroll .track[data-track="${t.id}"]`)?.scrollIntoView({ block: "nearest" });
-function gotoClip(t, c) {
-  reveal(t);
+function gotoClip(t, c, source = "search") {
+  reveal(t, source);
   const span = (($("#center").clientWidth || 1000) - 150) * S.view.samplesPerPx;
   if (c.start < V.scrollX || c.start + Math.min(c.length, span * 0.8) > V.scrollX + span) V.scrollX = Math.max(0, c.start - span * 0.1);
-  selectRange([t.id], c.start, c.start + c.length, "search");
+  selectRange([t.id], c.start, c.start + c.length, source);
   scrollToRow(t);
 }
 function gotoTrack(t) { reveal(t); d("edit.select", { tracks: [t.id] }, "search"); scrollToRow(t); }

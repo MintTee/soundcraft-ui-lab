@@ -173,4 +173,7 @@ window.SC_CHANGES = [
   { area: "Mix", title: "Auto Arrange rejoins connected nodes",
     detail: "Open the canvas menu and choose Auto arrange nodes (demo-only). Loose nodes rejoin their existing signal chains, copy stacks, or automation targets where the attachment is clear. Routing stays intact.",
     reason: "The cables already say where a node fits. Disconnected nodes and ambiguous joins stay loose so the action preserves manual placement where it matters." },
+  { area: "Automation", title: "Jump to linked clips from Mix",
+    detail: "An automation node and its dock card show the linked clip name, or a count with a picker for several clips. Choose a clip to select it in Edit.",
+    reason: "The clip name, track, and song position make it easy to find the source of an override, even when clips share a name." },
 ];
