@@ -689,23 +689,27 @@ function nodeDown(e, n) {
     wire.style.strokeWidth = "";
     if (!onCable) return null;
     const c = gr().cables.find((x) => x.id === +wire.dataset.cable);
-    return c && !c.param && !M.isNotes(c) && c.from !== n.id && c.to !== n.id ? { say: "Insert into this cable", keep: true, run: () => d("graph.move", { node: n.id, cable: c.id }, "node drag") } : null;
+    return c && !c.param && !M.isNotes(c) && c.from !== n.id && c.to !== n.id ? { say: "Insert into this cable", cable: c.id } : null;
   };
   const obstacles = [...document.querySelectorAll("#gworld > :is(.gnode, .gslot)")].filter((el) => !moving.includes(el)).map(nodeBox);
   const movingBoxes = moving.map(nodeBox);
   let blocked = false;
   follow(e, (dx, dy, ev) => {
     const x = dx / G.zoom, y = dy / G.zoom;
-    blocked = movingBoxes.some((b) => obstacles.some((other) => overlaps({ l: b.l + x, r: b.r + x, t: b.t + y, b: b.b + y }, other)));
     clear();
     drop = find(ev);
-    const stay = blocked || drop?.keep;
+    const onCable = drop?.cable !== undefined;
+    const boxes = onCable ? movingBoxes.slice(0, 1) : movingBoxes;
+    const fixed = onCable ? [...obstacles, ...movingBoxes.slice(1)] : obstacles;
+    blocked = boxes.some((b) => fixed.some((other) => overlaps({ l: b.l + x, r: b.r + x, t: b.t + y, b: b.b + y }, other)));
+    if (onCable && blocked) drop = null;
     moving.forEach((el, k) => {
+      const stay = blocked || drop?.keep || (onCable && k > 0);
       el.style.left = start[k].x + (stay ? 0 : x) + "px";
       el.style.top = start[k].y + (stay ? 0 : y) + "px";
     });
     drop?.el?.classList.add("drop");
-    G.moving = new Set(ids);
+    G.moving = new Set(onCable ? [n.id] : ids);
     drawCables();
     if (drop || blocked) showPos(ev, drop?.say ?? "Space occupied", "Escape cancels"); else hidePos();
   }, (ok, moved) => {
@@ -717,6 +721,15 @@ function nodeDown(e, n) {
       return selectRoots();
     }
     if (!ok) return render();
+    if (drop?.cable !== undefined) {
+      const before = G.pos[n.id];
+      G.pos[n.id] = nodePosition(moving[0]);
+      const result = d("graph.move", { node: n.id, cable: drop.cable }, "node drag");
+      if (result.ok !== false) return;
+      if (before) G.pos[n.id] = before;
+      else delete G.pos[n.id];
+      return render();
+    }
     if (drop) {
       if (!drop.keep) {
         delete G.pos[n.id];

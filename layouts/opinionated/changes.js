@@ -132,7 +132,7 @@ window.SC_CHANGES = [
     detail: "Left of the keyboard: the level of the notes of the clip in the editor, during playback. Faked from note velocity.",
     reason: "While editing one clip you see its own level without looking for its track." },
   { area: "Mix", title: "The mixer is only nodes and cables",
-    detail: "Tracks, gains, pans, plug-ins, buses, crossfaders, envelopes, automation and the Master are all nodes. Sound goes from ● to a node: a second cable is a copy (what a send was), several into one node add up. Nodes can sit in line without a cable. Drag a node directly onto a cable to insert it while keeping all nodes in place. Drag it into open space to move it. Cables run at right angles around the nodes and dim when unrelated to the selection. Delete removes selected nodes.",
+    detail: "Tracks, gains, pans, plug-ins, buses, crossfaders, envelopes, automation and the Master are all nodes. Sound goes from ● to a node: a second cable is a copy (what a send was), several into one node add up. Nodes can sit in line without a cable. Drop a node directly onto a cable to insert it at the drop position and keep the other nodes in place. Drag it into open space to move it. Cables run at right angles around the nodes and dim when unrelated to the selection. Delete removes selected nodes.",
     reason: "Inserts, sends, VCAs and sidechains are one thing: a signal going somewhere. One rule is easier to learn than five, and the picture is the mix." },
   { area: "Mix", title: "Search for nodes from the graph",
     detail: "Right-click for New node, with a searchable list of node types and plug-ins. For a routed bus, select its sources first. Auto arrange nodes lives in the empty canvas menu.",
