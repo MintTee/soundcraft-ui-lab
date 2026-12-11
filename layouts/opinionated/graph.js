@@ -312,16 +312,16 @@ renderMix = function () {
   keepNodePositions();
   const world = h("div", { cls: "gworld", id: "gworld" });
   const svg = (id, cls) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", cls); s.id = id; return s; };
-  const nodes = gr().nodes.map((n) => {
-    const el = nodeEl(n);
-    if (G.filteredTypes.has(n.type)) {
-      el.classList.add("gcompact");
-      el.title = M.label(n);
-    }
-    return el;
-  });
+  const nodes = gr().nodes.map(nodeEl);
   world.append(svg("ghits", "gwires ghits"), ...nodes, svg("gwires", "gwires"));
   el.replaceChildren(world);
+  const filtered = nodes.filter((node) => G.filteredTypes.has(M.node(+node.dataset.node).type));
+  const expandedHeights = filtered.map((node) => node.offsetHeight);
+  filtered.forEach((node, i) => {
+    node.dataset.expandedHeight = expandedHeights[i];
+    node.classList.add("gcompact");
+    node.title = M.label(M.node(+node.dataset.node));
+  });
   layout(world);
   placeWorld();
   drawWires();
@@ -339,7 +339,11 @@ function fitGraph() {
   G.pan = { x: 20 - l * G.zoom, y: 46 - t * G.zoom };
   placeWorld();
 }
-const nodePosition = (el) => ({ x: el.offsetLeft, y: el.offsetTop });
+// Keep the full node's vertical slot when its controls are collapsed.
+const slotHeight = (el) => Number(el.dataset.expandedHeight) || el.offsetHeight;
+const markerInset = (el) => compactNode(el) ? Math.round((slotHeight(el) - el.offsetHeight) / 2) : 0;
+const layoutPosition = (el) => ({ x: el.offsetLeft, y: el.offsetTop - markerInset(el) });
+const setSlotTop = (el, y) => { el.style.top = y + markerInset(el) + "px"; };
 const nodeBox = (el) => ({ l: el.offsetLeft, t: el.offsetTop, r: el.offsetLeft + el.offsetWidth, b: el.offsetTop + el.offsetHeight });
 const overlaps = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
 
@@ -400,12 +404,12 @@ function layout(world) {
     attached.set(n.id, target.id);
   }
   const heightAbove = (id) => [...attached].reduce((height, [source, target]) =>
-    target === id ? height + els.get(source).offsetHeight : height, 0);
+    target === id ? height + slotHeight(els.get(source)) : height, 0);
   const list = rows().filter((ids) => !attached.has(ids[0]) && !stackBus(M.node(ids[0]))).map((ids) => ({ ids, from: new Set(), to: new Set(), head: M.node(ids[0]) }));
   const rowOf = new Map(list.flatMap((r) => r.ids.map((id) => [id, r])));
   for (const r of list) {
     r.lw = r.ids.reduce((n, id) => n + els.get(id).offsetWidth + SNAP, -SNAP);
-    r.lh = Math.max(...r.ids.map((id) => els.get(id).offsetHeight));
+    r.lh = Math.max(...r.ids.map((id) => slotHeight(els.get(id))));
     // A bus stands to the right of its stack; inputs that are not rows get a slot under it.
     r.stack = (r.head.type === "bus" ? stackOf(r.head.id) : []).map((n) => (rowOf.set(n.id, r), els.get(n.id)));
     if (r.stack.length && M.soundIn(r.head.id).some((c) => !stackBus(M.node(c.from)))) {
@@ -415,7 +419,7 @@ function layout(world) {
     }
     r.sw = r.stack.length ? Math.max(...r.stack.map((e) => e.offsetWidth)) : 0;
     r.stack.forEach((e) => { if (!compactNode(e)) e.style.width = r.sw + "px"; });
-    r.sh = r.stack.reduce((n, e) => n + e.offsetHeight + heightAbove(+e.dataset.node), 0);
+    r.sh = r.stack.reduce((n, e) => n + slotHeight(e) + heightAbove(+e.dataset.node), 0);
     r.w = r.sw + r.lw;
     r.h = r.stack.length ? Math.max(r.sh, r.lh) : r.lh;
   }
@@ -453,25 +457,28 @@ function layout(world) {
       let top = p.y + r.lh / 2 - r.sh / 2, at = p.x;
       r.stack.forEach((e, k) => {
         top += heightAbove(+e.dataset.node);
-        e.style.left = p.x - e.offsetWidth + "px"; e.style.top = top + "px";
+        e.style.left = p.x - e.offsetWidth + "px";
+        setSlotTop(e, top);
         e.classList.toggle("first", !k); e.classList.toggle("last", k === r.stack.length - 1);
-        top += e.offsetHeight;
+        top += slotHeight(e);
       });
       if (r.stack.length) els.get(r.head.id).classList.add("stacked");
       r.ids.forEach((id, k) => {
         const n = els.get(id);
-        n.style.left = at + "px"; n.style.top = p.y + "px";
+        n.style.left = at + "px";
+        setSlotTop(n, p.y);
         n.classList.toggle("snapL", k > 0); n.classList.toggle("snapR", k < r.ids.length - 1);
         at += n.offsetWidth + SNAP;
       });
       const offsets = new Map();
       for (const [id, target] of r.autos) {
         const el = els.get(id), to = els.get(target);
-        const bottom = offsets.get(target) ?? to.offsetTop;
+        const bottom = offsets.get(target) ?? layoutPosition(to).y;
         if (!compactNode(el) && !compactNode(to)) el.style.width = to.offsetWidth + "px";
         el.style.left = to.offsetLeft + Math.max(0, (to.offsetWidth - el.offsetWidth) / 2) + "px";
-        el.style.top = bottom - el.offsetHeight + "px";
-        offsets.set(target, el.offsetTop);
+        const top = bottom - slotHeight(el);
+        setSlotTop(el, top);
+        offsets.set(target, top);
       }
       r.y = p.y + r.lh / 2;
       y = Math.max(y + r.h, p.y + Math.max(r.lh, r.sh)) + 20;
@@ -491,7 +498,7 @@ function layout(world) {
       if (saved) {
         const target = els.get(saved.target);
         el.style.left = target.offsetLeft + saved.x + "px";
-        el.style.top = target.offsetTop + saved.y + "px";
+        setSlotTop(el, layoutPosition(target).y + saved.y);
       }
       // A new stack member or input slot can land in space reserved by an older member.
       const box = nodeBox(el);
@@ -523,9 +530,9 @@ function layout(world) {
     occupied.push(...members.map(nodeBox));
   }
   G.placed = new Map(list.flatMap((r) => [
-    ...r.ids.map((id, i) => [id, { ...nodePosition(els.get(id)), previous: r.ids[i - 1] }]),
-    ...r.stack.filter((el) => el.dataset.node).map((el) => [+el.dataset.node, { ...nodePosition(el), target: r.head.id }]),
-    ...r.autos.map(([id, target]) => [id, { ...nodePosition(els.get(id)), target }]),
+    ...r.ids.map((id, i) => [id, { ...layoutPosition(els.get(id)), previous: r.ids[i - 1] }]),
+    ...r.stack.filter((el) => el.dataset.node).map((el) => [+el.dataset.node, { ...layoutPosition(el), target: r.head.id }]),
+    ...r.autos.map(([id, target]) => [id, { ...layoutPosition(els.get(id)), target }]),
   ]));
 }
 const placeWorld = () => { const w = $("#gworld"); if (w) w.style.transform = `translate(${G.pan.x}px, ${G.pan.y}px) scale(${G.zoom})`; };
@@ -627,12 +634,7 @@ function drawCables() {
   const cables = gr().cables.filter((c) => {
     const from = nodeAt(c.from), to = nodeAt(c.to);
     if (G.moving?.has(c.from) === G.moving?.has(c.to)) {
-      if (c.param && !c.fromParam && from.classList.contains("auto-attached")) {
-        const a = nodeBox(from), z = nodeBox(to);
-        const x = (Math.max(a.l, z.l) + Math.min(a.r, z.r)) / 2;
-        joins.set(c, `M${x} ${a.b - 4}v8`);
-        return false;
-      }
+      if (c.param && !c.fromParam && from.classList.contains("auto-attached")) return false;
       if (!c.param && nextOf(c.from) === c.to) {
         const a = nodeBox(from), z = nodeBox(to);
         joins.set(c, `M${a.r} ${(a.t + a.b) / 2}L${z.l} ${(z.t + z.b) / 2}`);
@@ -804,7 +806,7 @@ function nodeDown(e, n) {
     if (!ok) return render();
     if (drop?.cable !== undefined) {
       const before = G.pos[n.id];
-      G.pos[n.id] = nodePosition(moving[0]);
+      G.pos[n.id] = layoutPosition(moving[0]);
       const result = d("graph.move", { node: n.id, cable: drop.cable }, "node drag");
       if (result.ok !== false) return;
       if (before) G.pos[n.id] = before;
@@ -823,12 +825,12 @@ function nodeDown(e, n) {
     G.stackOffsets.delete(n.id);
     // A row only leaves its stack when pulled clearly away.
     if (wasStacked && Math.hypot(moving[0].offsetLeft - start[0].x, moving[0].offsetTop - start[0].y) < 30) return render();
-    ids.forEach((id, k) => { if (k === 0 || G.pos[id]) { const el = moving[k]; G.pos[id] = { x: el.offsetLeft, y: el.offsetTop }; } });
+    ids.forEach((id, k) => { if (k === 0 || G.pos[id]) G.pos[id] = layoutPosition(moving[k]); });
     // Automation can reattach immediately above its target.
     if (autoHome) {
       const target = nodeAt(autoHome.to), source = moving[0];
       if (Math.abs(source.offsetLeft - target.offsetLeft) < 6 &&
-          Math.abs(source.offsetTop + source.offsetHeight - target.offsetTop) < 6) delete G.pos[n.id];
+          Math.abs(layoutPosition(source).y + slotHeight(source) - layoutPosition(target).y) < 6) delete G.pos[n.id];
     }
     render();
   });
