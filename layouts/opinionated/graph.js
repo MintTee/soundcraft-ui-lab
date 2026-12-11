@@ -372,7 +372,17 @@ function keepNodePositions(rewired = false) {
 
 // Rewiring a cable changes inline neighbors even when the node set is unchanged.
 Core.onLog(({ id, params, result }) => {
-  if (id === "graph.move" && params.cable !== undefined && result.ok !== false) keepNodePositions(true);
+  if (id !== "graph.move" || result.ok === false) return;
+  if (params.cable !== undefined) return keepNodePositions(true);
+  if (params.before === undefined && params.after === undefined) return;
+  const before = G.pos[params.before];
+  delete G.pos[params.node];
+  G.stackOffsets.delete(params.node);
+  if (before) {
+    // When inserting before the head of a manually placed row, anchor its new head.
+    G.pos[params.node] = { x: before.x - nodeAt(params.node).offsetWidth - SNAP, y: before.y };
+    delete G.pos[params.before];
+  }
 });
 
 // Columns by how deep in the signal a row is. A row that was dragged stays where it was put.
@@ -679,7 +689,7 @@ const selectRoots = () => d("edit.select", { tracks: [...G.sel].map((id) => M.no
 const under = (ev, sel) => { for (const el of document.elementsFromPoint(ev.clientX, ev.clientY)) { const hit = el.closest?.(sel); if (hit) return hit; } return null; };
 const overPanel = (ev) => !!under(ev, "#bottom.gdock");
 // Click: select, and show the other parameters. Drag: move the node and what is snapped to it; dropped
-// on a cable it moves into that line, a track or bus dropped on a bus is routed there.
+// on a node edge it snaps into the row, on a cable it inserts at the drop position.
 function nodeDown(e, n) {
   if (e.button !== 0) return;
   e.stopPropagation(); closeMenus();
@@ -696,6 +706,7 @@ function nodeDown(e, n) {
   const home = stackBus(n, true), autoHome = n.type === "automation" && automationLink(n);
   const wasStacked = stacked(n.id) || moving[0].classList.contains("auto-attached");
   const inline = n.type !== "instrument" && (M.INLINE.has(n.type) || n.type === "crossfader");
+  const followerTargets = inline ? moving.slice(1).map((el) => ({ el, rect: el.getBoundingClientRect() })) : [];
   let drop = null;
   const clear = () => document.querySelectorAll("#gworld :is(.drop, .aim)").forEach((x) => x.classList.remove("drop", "aim"));
   const find = (ev) => {
@@ -704,7 +715,10 @@ function nodeDown(e, n) {
       const section = panelSectionAt(ev), selected = G.sel.has(n.id) ? [...G.sel].map(M.node).filter(Boolean) : [n];
       return { say: "Pin to " + section.name, keep: true, run: () => pinMany(selected.map(nodeKey), section) };
     }
-    const el = document.elementsFromPoint(ev.clientX, ev.clientY).map((x) => x.closest("#gworld .gnode, #gworld .gslot")).find((x) => x && !ids.includes(+x.dataset.node) && !moving.includes(x));
+    const follower = followerTargets.find(({ rect }) => ev.clientX >= rect.left && ev.clientX <= rect.right &&
+      ev.clientY >= rect.top && ev.clientY <= rect.bottom);
+    const el = follower?.el ?? document.elementsFromPoint(ev.clientX, ev.clientY).map((x) => x.closest("#gworld .gnode, #gworld .gslot"))
+      .find((x) => x && !ids.includes(+x.dataset.node) && !moving.includes(x));
     if (el) {
       const overAuto = el.classList.contains("auto-attached") && automationLink(M.node(+el.dataset.node));
       if (autoHome && (autoHome.to === +el.dataset.node || autoHome.to === overAuto?.to)) return { el, say: "Snap above target", run: () => {} };
@@ -715,6 +729,14 @@ function nodeDown(e, n) {
       if (over) return null;
       const other = M.node(+el.dataset.node);
       if ((n.type === "track" || n.type === "bus") && (other.type === "bus" || other.type === "master")) return { el, say: `Route → ${M.label(other)}`, run: () => d("graph.route", { from: n.id, to: other.id }, "node drag") };
+      if (inline) {
+        const rect = follower?.rect ?? el.getBoundingClientRect();
+        const before = !isRoot(other) && other.type !== "monitor" && ev.clientX < rect.left + rect.width / 2;
+        if (before ? M.fits(n, other) : M.TYPES[other.type].out && M.fits(other, n)) {
+          return { el, keep: true, say: `${before ? "Before" : "After"} ${M.label(other)}`,
+            run: () => d("graph.move", { node: n.id, [before ? "before" : "after"]: other.id }, "node drag") };
+        }
+      }
       return null;
     }
     const wire = inline && under(ev, "#ghits [data-cable]");
