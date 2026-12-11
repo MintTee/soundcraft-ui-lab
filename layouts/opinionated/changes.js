@@ -170,4 +170,7 @@ window.SC_CHANGES = [
   { area: "Mix", title: "A timeline above the graph",
     detail: "The toolbar of the mixer shows the song: bars, sections and clips. Click to put the playhead, drag to select (Shift extends, Ctrl frees the snap), Alt-drag to scrub, click a section to go there and double-click to select it. Space plays the selection, Shift+Space and the loop button loop it. It is the Edit window's selection; Edit ⤢ opens that window there.",
     reason: "Mixing is mostly listening to one part again and again. Choosing that part should not mean leaving the mixer." },
+  { area: "Mix", title: "Auto Arrange rejoins connected nodes",
+    detail: "Open the canvas menu and choose Auto arrange nodes (demo-only). Loose nodes rejoin their existing signal chains, copy stacks, or automation targets where the attachment is clear. Routing stays intact.",
+    reason: "The cables already say where a node fits. Disconnected nodes and ambiguous joins stay loose so the action preserves manual placement where it matters." },
 ];

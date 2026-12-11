@@ -61,7 +61,8 @@ function openNode(n) {
 
 // ---------------- rows: nodes in line sit side by side, without a cable ----------------
 const SNAP = 5; // the gap between them, bridged by a short tick
-const snapped = (c) => !c.param && !c.branch && !c.mute && !G.pos[c.to] && !isRoot(M.node(c.to)) && M.node(c.to).type !== "monitor" && M.node(c.from).type !== "device" && (M.soundIn(c.to).length === 1 || M.node(c.to).type === "instrument");
+const canSnapInline = (c) => !c.param && !c.branch && !c.mute && !isRoot(M.node(c.to)) && M.node(c.to).type !== "monitor" && M.node(c.from).type !== "device" && (M.soundIn(c.to).length === 1 || M.node(c.to).type === "instrument");
+const snapped = (c) => !G.pos[c.to] && canSnapInline(c);
 const nextOf = (id) => { const c = M.mainOut(id); return c && snapped(c) ? c.to : null; };
 const rowFrom = (id) => { const ids = [id]; for (let x = nextOf(id); x !== null; x = nextOf(x)) ids.push(x); return ids; };
 function rows() {
@@ -1076,7 +1077,20 @@ function cableMenu(e, c) {
     item("Remove", () => d("graph.disconnect", { cable: c.id }, "cable menu")),
   ], e.clientX, e.clientY);
 }
-Core.registerUi({ "demo.graph_tidy": () => { G.pos = {}; G.placed.clear(); G.stackOffsets.clear(); G.fit = true; return {}; } });
+// Demo only: rejoin existing chains and stacks without changing any cables.
+Core.registerUi({ "demo.graph_tidy": () => {
+  for (const n of gr().nodes) {
+    if (!G.pos[n.id]) continue;
+    const inputs = M.soundIn(n.id);
+    const inline = inputs.length === 1 && canSnapInline(inputs[0]) && M.mainOut(inputs[0].from) === inputs[0];
+    const automation = n.type === "automation" && automationLink(n);
+    if (inline || stackBus(n, true) || (automation && M.node(automation.to).type !== "automation")) {
+      delete G.pos[n.id];
+      G.stackOffsets.delete(n.id);
+    }
+  }
+  return {};
+} });
 addEventListener("keydown", (e) => {
   if (V.window !== "mix" || openMenu || e.ctrlKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
   const k = e.key.toLowerCase(), picked = [...G.sel].filter(M.node);
