@@ -214,6 +214,12 @@ function automationLink(n) {
   const cables = gr().cables.filter((c) => c.from === n.id && !c.fromParam);
   return cables.length === 1 && cables[0].param ? cables[0] : null;
 }
+function automationClips(n) {
+  return S.session.tracks.flatMap((track) => track.clips
+    .filter((clip) => clip.automation?.[n.id]?.length)
+    .map((clip) => ({ track, clip })))
+    .sort((a, b) => a.clip.start - b.clip.start);
+}
 function about(n) {
   if (n.type === "mic") return n.unplugged ? "unplugged" : n.active ? "Signal on" : null;
   if (n.type === "automation") {
@@ -228,25 +234,23 @@ function about(n) {
   return null;
 }
 function positionPreviewHead(head) {
-  const x = Math.max(0, Math.min(96, S.transport.playhead / Number(head.dataset.duration) * 96));
+  const x = Math.max(1, Math.min(95, S.transport.playhead / Number(head.dataset.duration) * 96));
   head.setAttribute("transform", `translate(${x} 0)`);
 }
-function automationPreview(n) {
+function automationPreview(n, clips) {
   const link = gr().cables.find((c) => c.from === n.id && c.param && !c.fromParam);
-  if (!link) return null;
-  const target = M.node(link.to);
+  const target = link && M.node(link.to);
+  if (!target || !M.params(target).includes(link.param)) return null;
   const [lo, hi, unit] = M.range(target, link.param);
   const scale = unit === "pan" ? 100 : 1, min = lo * scale, span = (hi - lo) * scale;
-  const clips = S.session.tracks.flatMap((t) => t.clips);
-  const overrides = clips.filter((c) => c.automation?.[n.id]?.length);
-  if (!n.points.length && !overrides.length) return null;
-  const duration = Math.max(1, n.points.at(-1)?.t ?? 0, ...clips.map((c) => c.start + c.length));
+  const fallback = base(target, link.param) * scale;
+  const duration = Math.max(1, Core.sessionEnd(), n.points.at(-1)?.t ?? 0);
   const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("class", "ga-preview");
   svg.setAttribute("viewBox", "0 0 96 16");
   svg.setAttribute("preserveAspectRatio", "none");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", overrides.length ? "Arrangement and clip automation preview" : "Arrangement automation preview");
+  svg.setAttribute("aria-label", clips.length ? "Arrangement and clip automation preview" : "Arrangement automation preview");
   const plot = (points, start, length, cls) => {
     const samples = Math.max(2, Math.ceil(96 * length / duration));
     const coords = Array.from({ length: samples + 1 }, (_, i) => {
@@ -259,8 +263,9 @@ function automationPreview(n) {
     trace.setAttribute("points", coords.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" "));
     svg.append(trace);
   };
-  if (n.points.length) plot(n.points, 0, duration, overrides.length ? "ga-preview-reference" : "");
-  for (const clip of overrides) plot(clip.automation[n.id], clip.start, clip.length, "ga-preview-clip");
+  const arrangement = n.points.length ? n.points : [{ t: 0, v: fallback }];
+  plot(arrangement, 0, duration, clips.length ? "ga-preview-reference" : "");
+  for (const { clip } of clips) plot(clip.automation[n.id], clip.start, clip.length, "ga-preview-clip");
   const head = document.createElementNS(SVGNS, "line");
   head.setAttribute("class", "ga-preview-head");
   head.setAttribute("y2", "16");
@@ -277,6 +282,7 @@ function nodeEl(n) {
   const shown = Object.keys(n.params).filter((p) => p !== prim && (G.open.has(n.id) || M.drivers(n.id, p).length || M.drives(n.id, p).length));
   const out = M.outOf(n), lost = [...new Set(gr().cables.filter((c) => c.to === n.id && c.param && !M.params(n).includes(c.param)).map((c) => c.param))];
   const auto = n.type === "automation";
+  const clips = auto ? automationClips(n) : [];
   const fed = n.type === "instrument" && M.soundIn(n.id).some(M.isNotes);
   const el = h("div", { cls: `gnode t-${n.type}` + (n.unplugged ? " unplugged" : "") + (fed ? " fed" : "") + (G.sel.has(n.id) ? " sel" : "") + (M.muted(n) ? " muted" : "") + (type.acts && n.amount === 0 ? " off" : ""), "data-node": n.id,
     title: auto ? `${M.label(n)} · ${sub} · Double-click to edit` : null,
@@ -285,7 +291,7 @@ function nodeEl(n) {
     h("div", { cls: "ghead" }, n.type === "bus" || n.type === "master" ? h("b", { cls: "gsigma", title: "Adds its inputs" }, "Σ") : auto ? h("b", { cls: "ga-badge", title: "Automation" }, "A") : null, h("span", { cls: "gname" }, M.label(n)),
       sub && !auto ? h("span", { cls: "gtag" }, sub) : null, prim ? pill(n, prim, "gval") : null),
     auto ? h("div", { cls: "ga-description" }, sub) : null,
-    auto ? automationPreview(n) : null,
+    auto ? automationPreview(n, clips) : null,
     h("div", { cls: "gfoot" }, ...(n.type === "monitor" ? [btn("inp", "I", n.amount > 0, "Toggle input monitoring", () => toggle([n], "node")), M.outOf(n) === "sound" ? actBar(n) : null] : type.acts ? [actBar(n)] : smbOf(n))),
     shown.length || lost.length ? h("div", { cls: "gparams" }, ...shown.map((p) => pill(n, p)),
       ...lost.map((p) => h("span", { cls: "gparam broken", "data-node": n.id, "data-param": p, title: `${n.name} has no ${p}: right-click its cable to remove it` }, p))) : null,
@@ -1330,7 +1336,8 @@ function dockCard(key, section) {
 }
 function nodeCard(n) {
   const owner = M.trackOf(M.owner(n)), auto = n.type === "automation";
-  const controls = auto ? [automationPreview(n), h("span", { cls: "ga-description" }, about(n))] : M.params(n).map((param) => {
+  const clips = auto ? automationClips(n) : [];
+  const controls = auto ? [automationPreview(n, clips), h("span", { cls: "ga-description" }, about(n))] : M.params(n).map((param) => {
     const [min, max, unit] = M.range(n, param);
     const value = base(n, param), out = h("output", {}, fmt(unit, value));
     return h("label", { cls: "gdock-control" }, h("span", {}, M.paramName(n, param)), out,

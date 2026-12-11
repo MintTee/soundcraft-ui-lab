@@ -1822,12 +1822,14 @@ function drawGraphCurve(lane, graph) {
 
 // Runs once the panel is in the page: it needs the ruler's place and the lane's size.
 function drawAutoEditor() {
-  const box = $("#bottom .autoed"), ruler = $(".ruler-lanes"), t = autoTrack();
-  if (!box || !ruler || !t) return;
+  const box = $("#bottom .autoed"), ruler = $(".ruler-lanes");
+  if (!box || !ruler) return;
   const r = ruler.getBoundingClientRect();
   box.style.gridTemplateColumns = `${r.left - box.getBoundingClientRect().left}px ${r.width}px 1fr`;
   const graph = graphCurve();
   if (graph) return drawGraphCurve(box.querySelector(".auto-lane"), graph);
+  const t = autoTrack();
+  if (!t) return;
   const lane = box.querySelector(".auto-lane"), at0 = picked(t), param = at0.kind, sel = S.edit.selection, spp = S.view.samplesPerPx;
   lane.append(...[...document.querySelectorAll("#tracks-scroll .gridline")].slice(0, 400).filter((g, i, all) => all.findIndex((x) => x.style.left === g.style.left) === i).map((g) => g.cloneNode()));
   if (sel.end > sel.start) lane.append(h("div", { cls: "selrange", style: { left: sx(sel.start) + "px", width: (sel.end - sel.start) / spp + "px" } }));
