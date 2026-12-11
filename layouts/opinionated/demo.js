@@ -63,6 +63,19 @@
   Core.dispatch("mix.sidechain", { track: named2("Bass").id, block: block("Bass", "Comp"), source: named2("Kick").id }, "demo setup");
   ["Guitars", "Synths"].forEach((n) => Core.dispatch("mod.connect", { source: named2("Vox").id, track: named2(n).id, block: block(n, "EQ7"), param: "3 kHz gain", amount: -6 }, "demo setup"));
   Mixer.build();
+  const connectInput = (node, track) => Core.dispatch("graph.connect", {
+    from: node, to: Mixer.rootOf(named(track).id).id,
+  }, "demo setup");
+  for (const [device, track] of [["Dev Keyboard", "Keys"], ["Lead Keyboard", "Lead"]]) {
+    const { node } = Core.dispatch("midi.input", { device, kind: "plug", value: true }, "demo setup");
+    connectInput(node, track);
+  }
+  for (const track of ["Kick", "Snare", "Hats", "Toms", "Overheads", "Vox"]) {
+    const device = track === "Vox" ? "Dev Microphone" : `${track} Mic`;
+    const { node } = Core.dispatch("graph.mic_input", { device, plugged: true, active: false }, "demo setup");
+    connectInput(node, track);
+  }
+  dispatchEvent(new Event("sc-demo-hardware-ready"));
   const seedCurve = (target, param, name, arrangement, clip, local) => {
     const { node } = Core.dispatch("graph.automate", { node: target.id, param }, "demo setup");
     Mixer.node(node).name = name;

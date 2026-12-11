@@ -18,10 +18,13 @@
   document.getElementById("layout-pick").after(box, mic);
   const micPlug = mic.querySelector(".dm-plug"), micSignal = mic.querySelector(".dm-signal");
   let micPlugged = false, micActive = false;
-  function showMic() {
+  function drawMic() {
     micPlug.textContent = micPlugged ? "Unplug" : "Plug in";
     micSignal.textContent = micActive ? "Stop signal" : "Start signal";
     micSignal.disabled = !micPlugged;
+  }
+  function showMic() {
+    drawMic();
     dispatchEvent(new CustomEvent("sc-mic", { detail: { plugged: micPlugged, active: micActive } }));
   }
   micPlug.onclick = () => { micPlugged = !micPlugged; micActive = false; showMic(); };
@@ -33,6 +36,11 @@
     dispatchEvent(new CustomEvent("sc-midi", { detail: { device, ...msg } }));
   };
   const plug = (on) => { plugged = on; $("#dk-plug").textContent = on ? "Unplug" : "Plug in"; emit({ kind: "plug", value: on }); };
+  addEventListener("sc-demo-hardware-ready", () => {
+    plugged = micPlugged = true;
+    $("#dk-plug").textContent = "Unplug";
+    drawMic();
+  });
   const send = (msg) => { if (!plugged) plug(true); emit(msg); };
   $("#dk-plug").onclick = (e) => { e.currentTarget.blur(); plug(!plugged); };
   // Keys and pads: down until the button is let go.

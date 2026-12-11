@@ -589,9 +589,10 @@ const Mixer = (() => {
       // What a device sends is playing, not editing: no undo step.
       "midi.input": receive,
       "graph.mic_input": (p) => {
-        let n = g().nodes.find((x) => x.type === "mic");
+        const device = p.device ?? TYPES.mic.name;
+        let n = g().nodes.find((x) => x.type === "mic" && (x.device ?? TYPES.mic.name) === device);
         const created = !n;
-        if (!n) n = make("mic");
+        if (!n) n = make("mic", undefined, { device, name: device });
         n.unplugged = !p.plugged;
         n.active = p.plugged && p.active;
         return { node: n.id, created };
