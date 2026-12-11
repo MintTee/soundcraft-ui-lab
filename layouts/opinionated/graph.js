@@ -1,7 +1,18 @@
 // SoundCraft Opinionated: the Mix window. This file only draws Mixer (model.js) and sends it commands;
 // node positions, what is open and what the panel holds are the only things it keeps.
 const M = Mixer;
-const G = { pos: {}, placed: new Map(), stackOffsets: new Map(), newAt: null, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, views: [], view: 0, dockDrag: null, open: new Set(), sel: new Set(), dockH: 0 };
+const G = { pos: {}, placed: new Map(), stackOffsets: new Map(), filteredTypes: new Set(), newAt: null, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, views: [], view: 0, dockDrag: null, open: new Set(), sel: new Set(), dockH: 0 };
+const nodeTypes = [
+  ["Automation", ["automation"]],
+  ["Plug-in effects", ["plugin"]],
+  ["Gains", ["gain"]],
+  ["Hardware", ["device", "mic"]],
+  ["Tracks", ["track"]],
+  ["Instruments", ["instrument"]],
+  ["Buses and Master", ["bus", "master"]],
+  ["Signal tools", ["pan", "mute", "polarity", "monitor", "crossfader", "envelope"]],
+];
+const compactNode = (el) => el.classList.contains("gcompact");
 const gr = () => S.session.graph;
 const mixTracks = () => S.session.tracks.filter((t) => !t.hidden && t.kind !== "Folder");
 const groups = () => S.session.tracks.filter((t) => t.kind === "Folder");
@@ -301,7 +312,15 @@ renderMix = function () {
   keepNodePositions();
   const world = h("div", { cls: "gworld", id: "gworld" });
   const svg = (id, cls) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", cls); s.id = id; return s; };
-  world.append(svg("ghits", "gwires ghits"), ...gr().nodes.map(nodeEl), svg("gwires", "gwires"));
+  const nodes = gr().nodes.map((n) => {
+    const el = nodeEl(n);
+    if (G.filteredTypes.has(n.type)) {
+      el.classList.add("gcompact");
+      el.title = M.label(n);
+    }
+    return el;
+  });
+  world.append(svg("ghits", "gwires ghits"), ...nodes, svg("gwires", "gwires"));
   el.replaceChildren(world);
   layout(world);
   placeWorld();
@@ -366,7 +385,7 @@ function layout(world) {
     if (!target || target.type === "automation") continue;
     const sourceEl = els.get(n.id), targetEl = els.get(target.id);
     // Expand the stack to fit the labels instead of clipping the Automation node.
-    targetEl.style.minWidth = Math.max(targetEl.offsetWidth, sourceEl.offsetWidth) + "px";
+    if (!compactNode(targetEl)) targetEl.style.minWidth = Math.max(targetEl.offsetWidth, sourceEl.offsetWidth) + "px";
     sourceEl.classList.add("auto-attached");
     attached.set(n.id, target.id);
   }
@@ -385,7 +404,7 @@ function layout(world) {
       r.stack.push(slot);
     }
     r.sw = r.stack.length ? Math.max(...r.stack.map((e) => e.offsetWidth)) : 0;
-    r.stack.forEach((e) => { e.style.width = r.sw + "px"; });
+    r.stack.forEach((e) => { if (!compactNode(e)) e.style.width = r.sw + "px"; });
     r.sh = r.stack.reduce((n, e) => n + e.offsetHeight + heightAbove(+e.dataset.node), 0);
     r.w = r.sw + r.lw;
     r.h = r.stack.length ? Math.max(r.sh, r.lh) : r.lh;
@@ -424,7 +443,7 @@ function layout(world) {
       let top = p.y + r.lh / 2 - r.sh / 2, at = p.x;
       r.stack.forEach((e, k) => {
         top += heightAbove(+e.dataset.node);
-        e.style.left = p.x - r.sw + "px"; e.style.top = top + "px";
+        e.style.left = p.x - e.offsetWidth + "px"; e.style.top = top + "px";
         e.classList.toggle("first", !k); e.classList.toggle("last", k === r.stack.length - 1);
         top += e.offsetHeight;
       });
@@ -439,8 +458,8 @@ function layout(world) {
       for (const [id, target] of r.autos) {
         const el = els.get(id), to = els.get(target);
         const bottom = offsets.get(target) ?? to.offsetTop;
-        el.style.width = to.offsetWidth + "px";
-        el.style.left = to.offsetLeft + "px";
+        if (!compactNode(el) && !compactNode(to)) el.style.width = to.offsetWidth + "px";
+        el.style.left = to.offsetLeft + Math.max(0, (to.offsetWidth - el.offsetWidth) / 2) + "px";
         el.style.top = bottom - el.offsetHeight + "px";
         offsets.set(target, el.offsetTop);
       }
@@ -598,9 +617,17 @@ function drawCables() {
     G.moving?.has(c.from) === G.moving?.has(c.to)) && !(snapped(c) && nodeAt(c.from).classList.contains("snapR")) && !(!c.param && stacked(c.from))).sort((a, b) => lit(a) - lit(b));
   // A row's value is reached from its left edge; a direct input of a stacked bus from its slot.
   const direct = (c) => !c.param && slotAt(c.to);
-  const value = (id, p, side) => { const at = anchor(paramAt(id, p), side); return stacked(id) ? { x: nodeAt(id).offsetLeft, y: at.y } : at; };
-  const ends = cables.map((c) => ({ c, a: c.fromParam ? value(c.from, c.fromParam, "right") : centre(nodeAt(c.from).querySelector(".gout")),
-    z: c.param ? value(c.to, c.param, "left") : centre((direct(c) || nodeAt(c.to)).querySelector(`.gin[data-port="${c.port}"]`)) }));
+  const value = (el, p, side) => {
+    if (compactNode(el)) return anchor(el, el.classList.contains("gstacked") ? "left" : side);
+    const at = anchor(paramAt(+el.dataset.node, p), side);
+    return el.classList.contains("gstacked") ? { x: el.offsetLeft, y: at.y } : at;
+  };
+  const port = (el, selector, side) => compactNode(el) ? anchor(el, side) : centre(el.querySelector(selector));
+  const ends = cables.map((c) => {
+    const from = nodeAt(c.from), to = nodeAt(c.to);
+    return { c, a: c.fromParam ? value(from, c.fromParam, "right") : port(from, ".gout", "right"),
+      z: c.param ? value(to, c.param, "left") : port(direct(c) || to, `.gin[data-port="${c.port}"]`, "left") };
+  });
   let shapes;
   // While dragging, only the dragged nodes' cables follow, as curves; the rest keep their way.
   if (G.moving) shapes = ends.map(({ c, a, z }) => (G.moving.has(c.from) || G.moving.has(c.to) ? curve(a, z) : ROUTED.get(c.id) || curve(a, z)));
@@ -996,6 +1023,34 @@ addEventListener("keydown", (e) => {
   if ((k === "delete" || k === "backspace") && picked.length) { e.preventDefault(); e.stopImmediatePropagation(); d("graph.remove", { nodes: picked }, "key Delete"); }
 }, true);
 
+function nodeTools(button) {
+  const name = "Node editor tools";
+  const wasOpen = openMenu === name;
+  closeMenus();
+  if (wasOpen) return;
+  openMenu = name;
+  const pop = h("div", { cls: "menu-pop gnode-tools", role: "dialog", "aria-label": name,
+    onmousedown: (e) => e.stopPropagation(),
+    onkeydown: (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      closeMenus();
+      $("#gnode-tools-button")?.focus();
+    },
+  }, h("strong", {}, "View filters"), ...nodeTypes.map(([label, types]) => {
+    const input = h("input", { type: "checkbox", checked: !G.filteredTypes.has(types[0]), onchange: (e) => {
+      types.forEach((type) => { if (e.target.checked) G.filteredTypes.delete(type); else G.filteredTypes.add(type); });
+      render();
+    } });
+    return h("label", {}, input, label);
+  }));
+  document.body.append(pop);
+  const rect = button.getBoundingClientRect();
+  pop.style.left = Math.max(0, Math.min(rect.left, innerWidth - pop.offsetWidth - 4)) + "px";
+  pop.style.top = Math.min(rect.bottom, innerHeight - pop.offsetHeight - 4) + "px";
+  pop.querySelector("input").focus();
+}
+
 // ---------------- timeline, in the toolbar ----------------
 // The same playhead and selection as the Edit window: choose what to hear without leaving the mixer.
 const songLength = () => Math.max(Core.sessionEnd() * 1.05, S.edit.selection.end);
@@ -1017,7 +1072,9 @@ function timeline() {
       locate(m.start, "section");
     } }, m.name)));
   const edit = h("button", { cls: "tbtn", title: "Open the Edit window at this selection", onclick: showInEdit }, "Edit ⤢");
-  $("#toolbar").append(h("div", { cls: "gtl" }, h("div", { cls: "gtl-bars" }, ...bars), lane, names), edit);
+  const tools = h("button", { id: "gnode-tools-button", cls: "tbtn", "aria-haspopup": "dialog",
+    onmousedown: (e) => e.stopPropagation(), onclick: (e) => nodeTools(e.currentTarget) }, "Node editor tools");
+  $("#toolbar").append(h("div", { cls: "gtl" }, h("div", { cls: "gtl-bars" }, ...bars), lane, names), tools, edit);
   // The clips of every track, one thin row each.
   const rows = mixTracks().filter((t) => t.clips.length), g = cv.getContext("2d");
   cv.width = lane.clientWidth; cv.height = lane.clientHeight;
