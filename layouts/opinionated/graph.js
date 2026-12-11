@@ -1,7 +1,7 @@
 // SoundCraft Opinionated: the Mix window. This file only draws Mixer (model.js) and sends it commands;
 // node positions, what is open and what the panel holds are the only things it keeps.
 const M = Mixer;
-const G = { pos: {}, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, views: [], view: 0, dockDrag: null, open: new Set(), sel: new Set(), dockH: 0 };
+const G = { pos: {}, placed: new Map(), stackOffsets: new Map(), newAt: null, moving: null, zoom: 1, pan: { x: 24, y: 44 }, fit: true, views: [], view: 0, dockDrag: null, open: new Set(), sel: new Set(), dockH: 0 };
 const gr = () => S.session.graph;
 const mixTracks = () => S.session.tracks.filter((t) => !t.hidden && t.kind !== "Folder");
 const groups = () => S.session.tracks.filter((t) => t.kind === "Folder");
@@ -283,16 +283,16 @@ renderMix = function () {
     else { G.pan.x -= e.shiftKey ? e.deltaY : e.deltaX; G.pan.y -= e.shiftKey ? 0 : e.deltaY; placeWorld(); }
   };
   el.onmousedown = canvasDown;
-  el.oncontextmenu = (e) => { e.preventDefault(); if (!e.target.closest(".gbar, .gnode")) addMenu(e.clientX, e.clientY); };
+  el.oncontextmenu = (e) => {
+    e.preventDefault();
+    if (e.target.closest(".gnode, .gslot")) return;
+    canvasMenu(e.clientX, e.clientY);
+  };
+  keepNodePositions();
   const world = h("div", { cls: "gworld", id: "gworld" });
   const svg = (id, cls) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", cls); s.id = id; return s; };
   world.append(svg("ghits", "gwires ghits"), ...gr().nodes.map(nodeEl), svg("gwires", "gwires"));
-  const tbtnG = (label, title, run) => h("button", { cls: "tbtn", title, onmousedown: (e) => e.stopPropagation(), onclick: run }, label);
-  el.replaceChildren(world, h("div", { cls: "gbar" },
-    tbtnG("Add node…", "Or right-click empty space", (e) => { e.stopPropagation(); addMenu(e.clientX, e.clientY + 12); }),
-    tbtnG("Bus from selection", "Send the selected lines into a new bus (G)", () => busSelection("graph button")),
-    tbtnG("Tidy", "Place every node again, snapping lines back together (T)", () => d("demo.graph_tidy", {}, "graph button")),
-    h("span", { cls: "ghint" }, "Drag ● to a node (sound) or a parameter (drive) · drop a node on another to move it into that line · double-click a bar: bypass")));
+  el.replaceChildren(world);
   layout(world);
   placeWorld();
   drawWires();
@@ -310,6 +310,37 @@ function fitGraph() {
   G.pan = { x: 20 - l * G.zoom, y: 46 - t * G.zoom };
   placeWorld();
 }
+const nodePosition = (el) => ({ x: el.offsetLeft, y: el.offsetTop });
+const nodeBox = (el) => ({ l: el.offsetLeft, t: el.offsetTop, r: el.offsetLeft + el.offsetWidth, b: el.offsetTop + el.offsetHeight });
+const overlaps = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+
+// Keep the old row anchors and break any inline join that would move an existing node.
+function keepNodePositions() {
+  const ids = new Set(gr().nodes.map((n) => n.id));
+  const added = gr().nodes.filter((n) => !G.placed.has(n.id));
+  if ((!G.placed.size && !G.newAt) || (!added.length && ids.size === G.placed.size)) return;
+  for (const id of G.placed.keys()) {
+    if (!ids.has(id)) {
+      delete G.pos[id];
+      G.stackOffsets.delete(id);
+    }
+  }
+  if (G.newAt && added.length) G.pos[added[0].id] = { ...G.newAt };
+  const previous = new Map(rows().flatMap((ids) => ids.map((id, i) => [id, ids[i - 1]])));
+  for (const n of gr().nodes) {
+    const old = G.placed.get(n.id);
+    if (!old) continue;
+    const target = stackBus(n)?.id ?? (!G.pos[n.id] && n.type === "automation" ? automationLink(n)?.to : undefined);
+    if (target !== undefined && target === old.target && ids.has(target)) {
+      const anchor = G.placed.get(target);
+      G.stackOffsets.set(n.id, { target, x: old.x - anchor.x, y: old.y - anchor.y });
+    } else if (old.target !== undefined || previous.get(n.id) === undefined || previous.get(n.id) !== old.previous) {
+      G.pos[n.id] ??= { x: old.x, y: old.y };
+      G.stackOffsets.delete(n.id);
+    }
+  }
+}
+
 // Columns by how deep in the signal a row is. A row that was dragged stays where it was put.
 function layout(world) {
   const els = new Map([...world.querySelectorAll(":scope > .gnode")].map((e) => [+e.dataset.node, e]));
@@ -325,7 +356,7 @@ function layout(world) {
     attached.set(n.id, target.id);
   }
   const heightAbove = (id) => [...attached].reduce((height, [source, target]) =>
-    target === id ? height + els.get(source).offsetHeight - 1 : height, 0);
+    target === id ? height + els.get(source).offsetHeight : height, 0);
   const list = rows().filter((ids) => !attached.has(ids[0]) && !stackBus(M.node(ids[0]))).map((ids) => ({ ids, from: new Set(), to: new Set(), head: M.node(ids[0]) }));
   const rowOf = new Map(list.flatMap((r) => r.ids.map((id) => [id, r])));
   for (const r of list) {
@@ -340,7 +371,7 @@ function layout(world) {
     }
     r.sw = r.stack.length ? Math.max(...r.stack.map((e) => e.offsetWidth)) : 0;
     r.stack.forEach((e) => { e.style.width = r.sw + "px"; });
-    r.sh = r.stack.reduce((n, e) => n + e.offsetHeight - 1 + heightAbove(+e.dataset.node), 1);
+    r.sh = r.stack.reduce((n, e) => n + e.offsetHeight + heightAbove(+e.dataset.node), 0);
     r.w = r.sw + r.lw;
     r.h = r.stack.length ? Math.max(r.sh, r.lh) : r.lh;
   }
@@ -378,9 +409,9 @@ function layout(world) {
       let top = p.y + r.lh / 2 - r.sh / 2, at = p.x;
       r.stack.forEach((e, k) => {
         top += heightAbove(+e.dataset.node);
-        e.style.left = p.x - r.sw + 1 + "px"; e.style.top = top + "px";
+        e.style.left = p.x - r.sw + "px"; e.style.top = top + "px";
         e.classList.toggle("first", !k); e.classList.toggle("last", k === r.stack.length - 1);
-        top += e.offsetHeight - 1;
+        top += e.offsetHeight;
       });
       if (r.stack.length) els.get(r.head.id).classList.add("stacked");
       r.ids.forEach((id, k) => {
@@ -392,17 +423,66 @@ function layout(world) {
       const offsets = new Map();
       for (const [id, target] of r.autos) {
         const el = els.get(id), to = els.get(target);
-        const bottom = (offsets.get(target) ?? to.offsetTop) + 1;
+        const bottom = offsets.get(target) ?? to.offsetTop;
         el.style.width = to.offsetWidth + "px";
         el.style.left = to.offsetLeft + "px";
         el.style.top = bottom - el.offsetHeight + "px";
         offsets.set(target, el.offsetTop);
       }
       r.y = p.y + r.lh / 2;
-      y += r.h + 12; // room for cables between rows
+      y = Math.max(y + r.h, p.y + Math.max(r.lh, r.sh)) + 20;
     }
     x += Math.max(...col.map((r) => r.w)) + 70;
   }
+
+  const occupied = [];
+  // Established rows get first choice of space. Test each member so gaps stay usable.
+  list.sort((a, b) => Number(G.placed.has(b.head.id)) - Number(G.placed.has(a.head.id)));
+  for (const r of list) {
+    const members = [...r.ids.map((id) => els.get(id)), ...r.stack, ...r.autos.map(([id]) => els.get(id))];
+    const local = [];
+    const anchored = (el) => G.stackOffsets.has(+el.dataset.node);
+    for (const el of [...members].sort((a, b) => Number(anchored(b)) - Number(anchored(a)))) {
+      const saved = G.stackOffsets.get(+el.dataset.node);
+      if (saved) {
+        const target = els.get(saved.target);
+        el.style.left = target.offsetLeft + saved.x + "px";
+        el.style.top = target.offsetTop + saved.y + "px";
+      }
+      // A new stack member or input slot can land in space reserved by an older member.
+      const box = nodeBox(el);
+      const above = el.classList.contains("auto-attached");
+      let y = box.t;
+      let hit;
+      while ((hit = local.find((other) => overlaps({ ...box, t: y, b: y + el.offsetHeight }, other)))) {
+        y = above ? hit.t - el.offsetHeight : hit.b;
+      }
+      if (y !== box.t) el.style.top = y + "px";
+      local.push(nodeBox(el));
+    }
+    let dy = 0;
+    while (true) {
+      let next = dy;
+      for (const box of local) {
+        const shifted = { ...box, t: box.t + dy, b: box.b + dy };
+        for (const other of occupied) {
+          if (overlaps(shifted, other)) next = Math.max(next, other.b + Route.GAP - box.t);
+        }
+      }
+      if (next === dy) break;
+      dy = next;
+    }
+    if (dy) {
+      for (const el of members) el.style.top = el.offsetTop + dy + "px";
+      if (G.pos[r.head.id]) G.pos[r.head.id].y += dy;
+    }
+    occupied.push(...members.map(nodeBox));
+  }
+  G.placed = new Map(list.flatMap((r) => [
+    ...r.ids.map((id, i) => [id, { ...nodePosition(els.get(id)), previous: r.ids[i - 1] }]),
+    ...r.stack.filter((el) => el.dataset.node).map((el) => [+el.dataset.node, { ...nodePosition(el), target: r.head.id }]),
+    ...r.autos.map(([id, target]) => [id, { ...nodePosition(els.get(id)), target }]),
+  ]));
 }
 const placeWorld = () => { const w = $("#gworld"); if (w) w.style.transform = `translate(${G.pan.x}px, ${G.pan.y}px) scale(${G.zoom})`; };
 function zoomGraph(factor, cx, cy) {
@@ -557,7 +637,7 @@ const selectRoots = () => d("edit.select", { tracks: [...G.sel].map((id) => M.no
 const under = (ev, sel) => { for (const el of document.elementsFromPoint(ev.clientX, ev.clientY)) { const hit = el.closest?.(sel); if (hit) return hit; } return null; };
 const overPanel = (ev) => !!under(ev, "#bottom.gdock");
 // Click: select, and show the other parameters. Drag: move the node and what is snapped to it; dropped
-// on a node or a cable it moves into that line, a track or bus dropped on a bus is routed there.
+// on a cable it moves into that line, a track or bus dropped on a bus is routed there.
 function nodeDown(e, n) {
   if (e.button !== 0) return;
   e.stopPropagation(); closeMenus();
@@ -593,22 +673,35 @@ function nodeDown(e, n) {
       if (over) return null;
       const other = M.node(+el.dataset.node);
       if ((n.type === "track" || n.type === "bus") && (other.type === "bus" || other.type === "master")) return { el, say: `Route → ${M.label(other)}`, run: () => d("graph.route", { from: n.id, to: other.id }, "node drag") };
-      if (!inline) return null;
-      const r = el.getBoundingClientRect(), before = ev.clientX < r.left + r.width / 2 && !isRoot(other);
-      return { el, say: `${before ? "Before" : "After"} ${M.label(other)}`, run: () => d("graph.move", { node: n.id, [before ? "before" : "after"]: other.id }, "node drag") };
+      return null;
     }
     const wire = inline && under(ev, "#ghits [data-cable]");
-    const c = wire && gr().cables.find((x) => x.id === +wire.dataset.cable);
-    return c && !c.param && c.from !== n.id && c.to !== n.id ? { say: "Into this cable", run: () => d("graph.move", { node: n.id, cable: c.id }, "node drag") } : null;
+    if (!wire) return null;
+    const point = toWorld(ev.clientX, ev.clientY);
+    // Keep the menu's wider hit area, but use a three-screen-pixel target for insertion.
+    wire.style.strokeWidth = String(3 / G.zoom);
+    const onCable = wire.isPointInStroke(new DOMPoint(point.x, point.y));
+    wire.style.strokeWidth = "";
+    if (!onCable) return null;
+    const c = gr().cables.find((x) => x.id === +wire.dataset.cable);
+    return c && !c.param && !M.isNotes(c) && c.from !== n.id && c.to !== n.id ? { say: "Into this cable", run: () => d("graph.move", { node: n.id, cable: c.id }, "node drag") } : null;
   };
+  const obstacles = [...document.querySelectorAll("#gworld > :is(.gnode, .gslot)")].filter((el) => !moving.includes(el)).map(nodeBox);
+  const movingBoxes = moving.map(nodeBox);
+  let blocked = false;
   follow(e, (dx, dy, ev) => {
-    moving.forEach((el, k) => { el.style.left = start[k].x + dx / G.zoom + "px"; el.style.top = start[k].y + dy / G.zoom + "px"; });
+    const x = dx / G.zoom, y = dy / G.zoom;
+    blocked = movingBoxes.some((b) => obstacles.some((other) => overlaps({ l: b.l + x, r: b.r + x, t: b.t + y, b: b.b + y }, other)));
+    moving.forEach((el, k) => {
+      el.style.left = start[k].x + (blocked ? 0 : x) + "px";
+      el.style.top = start[k].y + (blocked ? 0 : y) + "px";
+    });
     clear();
     drop = find(ev);
     drop?.el?.classList.add("drop");
     G.moving = new Set(ids);
     drawCables();
-    if (drop) showPos(ev, drop.say, "Escape cancels"); else hidePos();
+    if (drop || blocked) showPos(ev, drop?.say ?? "Space occupied", "Escape cancels"); else hidePos();
   }, (ok, moved) => {
     hidePos(); clear();
     G.moving = null;
@@ -618,18 +711,25 @@ function nodeDown(e, n) {
       return selectRoots();
     }
     if (!ok) return render();
-    if (drop) { if (!drop.keep) delete G.pos[n.id]; drop.run(); return render(); }
+    if (drop) {
+      if (!drop.keep) {
+        delete G.pos[n.id];
+        G.stackOffsets.delete(n.id);
+      }
+      drop.run();
+      return render();
+    }
+    if (blocked) return render();
+    G.stackOffsets.delete(n.id);
     // A row only leaves its stack when pulled clearly away.
     if (wasStacked && Math.hypot(moving[0].offsetLeft - start[0].x, moving[0].offsetTop - start[0].y) < 30) return render();
     ids.forEach((id, k) => { if (k === 0 || G.pos[id]) { const el = moving[k]; G.pos[id] = { x: el.offsetLeft, y: el.offsetTop }; } });
-    // Let go next to the node before it: snap back.
+    // Automation can reattach immediately above its target.
     if (autoHome) {
       const target = nodeAt(autoHome.to), source = moving[0];
-      if (Math.abs(source.offsetLeft - target.offsetLeft) < 30 &&
-          Math.abs(source.offsetTop + source.offsetHeight - target.offsetTop) < 25) delete G.pos[n.id];
+      if (Math.abs(source.offsetLeft - target.offsetLeft) < 6 &&
+          Math.abs(source.offsetTop + source.offsetHeight - target.offsetTop) < 6) delete G.pos[n.id];
     }
-    const c = M.soundIn(n.id)[0], prev = c && !c.branch && nodeAt(c.from);
-    if (prev && G.pos[n.id] && Math.abs(prev.offsetLeft + prev.offsetWidth - G.pos[n.id].x) < 30 && Math.abs(prev.offsetTop - G.pos[n.id].y) < 25) delete G.pos[n.id];
     render();
   });
 }
@@ -674,7 +774,7 @@ function wireDown(e, n) {
     return M.fits(n, other) ? { ...to, say: M.soundOut(n.id).some((c) => c.to === other.id) || M.rowInto(n.id, other.id) ? "Remove this connection" : `${n.name} → ${M.label(other)}` } : null;
   }, (to, ev) => {
     if (!to) return;
-    if (to.empty) return addMenu(ev.clientX, ev.clientY, notes ? null : (id) => d("graph.connect", { from: n.id, to: id }, "wire drag"), notes ? n.id : undefined);
+    if (to.empty) return addMenu(ev.clientX, ev.clientY, notes ? { after: n.id } : { then: (id) => d("graph.connect", { from: n.id, to: id }, "wire drag") });
     if (to.pill) return d(control ? "graph.connect" : "graph.listen", { from: n.id, to: to.id, param: to.param }, "wire drag");
     if (control) return paramChoice(M.node(to.id), ev, (param) => d("graph.connect", { from: n.id, to: to.id, param }, "wire drag"));
     d("graph.connect", { from: n.id, to: to.id, port: to.port }, "wire drag");
@@ -699,7 +799,7 @@ function pillDown(e, n, p) {
 // Empty space: drag to move the canvas (middle drag too). Shift or Ctrl+drag: selection box.
 function canvasDown(e) {
   closeMenus();
-  if (e.target.closest(".gbar") || e.button > 1) return;
+  if (e.button > 1) return;
   const add = e.shiftKey || e.ctrlKey || e.metaKey;
   if (e.button === 1 || !add) {
     e.preventDefault();
@@ -725,17 +825,82 @@ function canvasDown(e) {
 
 // ---------------- menus and commands ----------------
 const item = (label, run, on = false) => ({ label, on, run });
-const instruments = (pick) => M.INSTRUMENTS.map((p) => item(p, () => pick("instrument", p)));
-const addable = (pick, roots) => [...["gain", "pan", "mute", "polarity", "crossfader"].map((t) => item(M.TYPES[t].name, () => pick(t))),
-  { label: "Plug-in", items: M.PLUGINS.map((p) => item(p, () => pick("plugin", p))) },
-  ...(roots ? [{ label: "Instrument", items: instruments(pick) }, ...["envelope", "automation", "bus", "track"].map((t) => item(t === "track" ? "Audio track" : M.TYPES[t].name, () => pick(t))),
-    item("Instrument track", () => pick("track", undefined, true))] : [])];
+const instruments = () => M.INSTRUMENTS.map((plugin) => ({ label: plugin + " · Instrument", type: "instrument", plugin }));
+const addable = () => [
+  ...["gain", "pan", "mute", "polarity", "crossfader"].map((type) => ({ label: M.TYPES[type].name, type })),
+  ...M.PLUGINS.map((plugin) => ({ label: plugin + " · Plug-in", type: "plugin", plugin })),
+];
 const menu = (items, x, y) => { closeMenus(); openMenu = "dropdown"; popup(items.filter(Boolean), x, y, 0); };
-// A new node where the pointer is.
-function addMenu(x, y, then, notes) { // notes: the node they come from
+function canvasMenu(x, y, keyboard = false) {
+  menu([
+    item("New node…", () => addMenu(x, y)),
+    item("Auto arrange nodes", () => d("demo.graph_tidy", {}, "canvas menu")),
+  ], x, y);
+  if (!keyboard) return;
+  const options = [...document.querySelectorAll(".menu-pop .menu-item")];
+  options.forEach((option, i) => {
+    option.tabIndex = 0;
+    option.setAttribute("role", "button");
+    option.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === " ") option.click();
+      else if (e.key === "ArrowUp" || e.key === "ArrowDown") options[1 - i].focus();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+  });
+  options[0].focus();
+}
+function addMenu(x, y, { after, cable, then } = {}) {
   const at = toWorld(x, y);
-  const pick = (type, plugin, track) => { const r = d("graph.add", { type, plugin, notes: track, after: notes }, "add menu"); if (!r.node) return; G.pos[r.node] = at; then?.(r.node); render(); };
-  menu(notes ? instruments(pick) : addable(pick, true), x, y);
+  const notes = cable ? M.isNotes(cable) : after !== undefined && M.outOf(M.node(after)) === "notes";
+  const choices = cable ? [{ label: "Input Monitor", type: "monitor" }, ...(notes ? [] : addable())]
+    : notes ? instruments()
+    : after !== undefined ? addable()
+    : [...addable(), ...instruments(),
+      ...["envelope", "automation", "bus"].map((type) => ({ label: M.TYPES[type].name, type })),
+      { label: "Audio track", type: "track" }, { label: "Instrument track", type: "track", notes: true }];
+  const selected = [...G.sel].filter(M.node);
+  if (!cable && after === undefined && !then && selected.some((id) => {
+    const owner = M.owner(M.node(id));
+    return owner && owner.type !== "master";
+  })) choices.push({ label: "Bus from selection", type: "bus", nodes: selected });
+  const pick = ({ type, plugin, notes, nodes }) => {
+    closeMenus();
+    G.newAt = at;
+    try {
+      const result = nodes ? d("graph.bus", { nodes }, "new node")
+        : d("graph.add", { type, plugin, notes, after, cable: cable?.id }, "new node");
+      if (result.node) then?.(result.node);
+    } finally { G.newAt = null; }
+  };
+  closeMenus();
+  openMenu = "dropdown";
+  const search = h("input", { type: "search", placeholder: "Search nodes…", "aria-label": "Search nodes" });
+  const results = h("div", { cls: "gnode-options" });
+  const pop = h("div", { cls: "menu-pop gnode-picker", "data-depth": 0, onmousedown: (e) => e.stopPropagation() }, search, results);
+  const filter = () => {
+    const words = search.value.toLowerCase().trim().split(/\s+/);
+    const matches = choices.filter(({ label }) => words.every((word) => label.toLowerCase().includes(word)));
+    results.replaceChildren(...matches.map((choice) => h("button", { type: "button", cls: "menu-item", onclick: () => pick(choice) }, choice.label)));
+    if (!matches.length) results.append(h("div", { cls: "menu-item disabled" }, "No matching nodes"));
+  };
+  search.addEventListener("input", filter);
+  pop.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenus(); }
+    else if (e.key === "Enter" && e.target === search) { e.preventDefault(); results.querySelector("button")?.click(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const options = [search, ...results.querySelectorAll("button")];
+      const next = options.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1);
+      options[(next + options.length) % options.length].focus();
+      e.preventDefault();
+    }
+  });
+  document.body.append(pop);
+  filter();
+  pop.style.left = Math.max(0, Math.min(x, innerWidth - pop.offsetWidth - 4)) + "px";
+  pop.style.top = Math.max(0, Math.min(y, innerHeight - pop.offsetHeight - 4)) + "px";
+  search.focus();
 }
 function nodeMenu(e, n) {
   e.preventDefault(); e.stopPropagation();
@@ -747,14 +912,13 @@ function nodeMenu(e, n) {
     isOpenable(n) ? item("Show every parameter", () => { if (!G.open.delete(n.id)) G.open.add(n.id); render(); }, G.open.has(n.id)) : null,
     stackBus(n) ? item("Amount…", () => typeParam(n, "amount")) : null,
     n.type === "bus" && stackOf(n.id).length ? item("Add the stack to the panel", () => pinMany(stackOf(n.id).map((x) => x.id + ":level"))) : null,
-    M.outOf(n) === "sound" ? { label: "Add after", items: addable((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
-    M.outOf(n) === "notes" ? { label: M.mainOut(n.id) ? "Layer an instrument" : "Add an instrument", items: instruments((t, plugin) => d("graph.add", { type: t, plugin, after: n.id }, "node menu")) } : null,
+    ["sound", "notes"].includes(M.outOf(n)) ? item("New node…", () => addMenu(e.clientX, e.clientY, { after: n.id })) : null,
     n.type === "instrument" ? { label: "Replace with", items: M.INSTRUMENTS.map((p) => item(p, run("graph.replace", { plugin: p }), p === n.plugin)) } : null,
     item("Pin node to panel", () => pinMany([nodeKey(n)])),
     type.acts ? { label: "Pin parameter to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
     type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), () => true) } : null,
     n.type === "automation" ? item("Edit the curve", () => openNode(n)) : null,
-    n.type === "automation" && automationLink(n) && G.pos[n.id] ? item("Snap above target", () => { delete G.pos[n.id]; render(); }) : null,
+    n.type === "automation" && automationLink(n) && G.pos[n.id] ? item("Snap above target", () => { delete G.pos[n.id]; G.stackOffsets.delete(n.id); render(); }) : null,
     n.type === "automation" && automationLink(n) ? item("Disconnect target", () => d("graph.disconnect", { cable: automationLink(n).id }, "node menu")) : null,
     !isRoot(n) && type.out === "sound" && n.type !== "instrument" ? item("Take out of the line", run("graph.extract")) : null,
     n.type !== "master" && n.type !== "track" && !(n.type === "instrument" && M.onLine(n)) ? item("Remove", () => d("graph.remove", { nodes: [n.id] }, "node menu")) : null,
@@ -787,23 +951,19 @@ function cableMenu(e, c) {
   menu([
     ...linkItems(c),
     c.param ? null : item(c.mute ? "Unmute" : "Mute", () => d("graph.cable_mute", { cable: c.id }, "cable menu")),
-    c.param ? null : { label: "Insert", items: [
-      item("Input Monitor", () => d("graph.add", { type: "monitor", cable: c.id }, "cable menu")),
-      ...(M.isNotes(c) ? [] : addable((type, plugin) => d("graph.add", { type, plugin, cable: c.id }, "cable menu"))),
-    ] },
+    c.param ? null : item("New node…", () => addMenu(e.clientX, e.clientY, { cable: c })),
     item("Remove", () => d("graph.disconnect", { cable: c.id }, "cable menu")),
   ], e.clientX, e.clientY);
 }
-function busSelection(src) {
-  const nodes = [...G.sel].filter(M.node);
-  if (nodes.length) d("graph.bus", { nodes }, src);
-}
-Core.registerUi({ "demo.graph_tidy": () => { G.pos = {}; G.fit = true; return {}; } });
+Core.registerUi({ "demo.graph_tidy": () => { G.pos = {}; G.placed.clear(); G.stackOffsets.clear(); G.fit = true; return {}; } });
 addEventListener("keydown", (e) => {
-  if (V.window !== "mix" || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  if (V.window !== "mix" || openMenu || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
   const k = e.key.toLowerCase(), picked = [...G.sel].filter(M.node);
-  if (k === "g") { e.preventDefault(); busSelection("key G"); }
-  if (k === "t") { e.preventDefault(); d("demo.graph_tidy", {}, "key T"); }
+  if (k === "contextmenu" || (e.shiftKey && k === "f10")) {
+    const canvas = $("#center").getBoundingClientRect();
+    canvasMenu(canvas.left + canvas.width / 2, canvas.top + canvas.height / 2, true);
+    e.preventDefault();
+  }
   if ((k === "delete" || k === "backspace") && picked.length) { e.preventDefault(); e.stopImmediatePropagation(); d("graph.remove", { nodes: picked }, "key Delete"); }
 }, true);
 

@@ -2,7 +2,7 @@
 // so it can be checked without a browser. The search runs on a grid made of the lines beside
 // every box and through every end point, not on pixels.
 const Route = (() => {
-  const GAP = 3; // clearance kept around a box
+  const GAP = 7; // clearance kept around a box
   const LANES = [0, 8, 16]; // lines offered beside the left and right edges
   const BEND = 24; // a corner costs as much as this many pixels
   const SHARE = 0.7; // extra cost on a stretch that another source's cable already uses
@@ -95,7 +95,7 @@ const Route = (() => {
   const span = (k) => Math.abs(k.to.x - k.from.x) + Math.abs(k.to.y - k.from.y);
 
   // The corners as an SVG path, rounded.
-  function draw(points, radius = 7) {
+  function draw(points, radius = 5) {
     const p = points.filter((q, i) => !i || Math.abs(q.x - points[i - 1].x) > 0.5 || Math.abs(q.y - points[i - 1].y) > 0.5);
     const straight = (a, b, c) => (Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - c.x) < 0.5) || (Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - c.y) < 0.5);
     const c = p.filter((q, i) => !i || i === p.length - 1 || !straight(p[i - 1], q, p[i + 1]));
