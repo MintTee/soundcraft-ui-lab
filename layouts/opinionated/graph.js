@@ -215,6 +215,10 @@ function about(n) {
   if (n.type === "envelope") { const c = M.soundIn(n.id)[0]; return c ? "of " + M.label(M.owner(M.node(c.from)) || M.node(c.from)) : "no input"; }
   return null;
 }
+function positionPreviewHead(head) {
+  const x = Math.max(0, Math.min(96, S.transport.playhead / Number(head.dataset.duration) * 96));
+  head.setAttribute("transform", `translate(${x} 0)`);
+}
 function automationPreview(n) {
   const link = gr().cables.find((c) => c.from === n.id && c.param && !c.fromParam);
   if (!link) return null;
@@ -245,6 +249,12 @@ function automationPreview(n) {
   };
   if (n.points.length) plot(n.points, 0, duration, overrides.length ? "ga-preview-reference" : "");
   for (const clip of overrides) plot(clip.automation[n.id], clip.start, clip.length, "ga-preview-clip");
+  const head = document.createElementNS(SVGNS, "line");
+  head.setAttribute("class", "ga-preview-head");
+  head.setAttribute("y2", "16");
+  head.dataset.duration = duration;
+  positionPreviewHead(head);
+  svg.append(head);
   return svg;
 }
 function nodeEl(n) {
@@ -1077,6 +1087,7 @@ tick = function () {
   baseTick();
   const head = $("#gtl-head");
   if (head) head.style.left = pct(S.transport.playhead);
+  document.querySelectorAll(".ga-preview-head").forEach(positionPreviewHead);
 };
 
 // ---------------- the panel ----------------
