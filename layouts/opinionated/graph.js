@@ -622,9 +622,25 @@ function drawCables() {
   svg.replaceChildren();
   $("#ghits").replaceChildren();
   const lit = litCables();
+  const joins = new Map();
   // Dim cables first, so that the bright ones are drawn over them.
-  const cables = gr().cables.filter((c) => !(c.param && !c.fromParam && nodeAt(c.from).classList.contains("auto-attached") &&
-    G.moving?.has(c.from) === G.moving?.has(c.to)) && !(snapped(c) && nodeAt(c.from).classList.contains("snapR")) && !(!c.param && stacked(c.from))).sort((a, b) => lit(a) - lit(b));
+  const cables = gr().cables.filter((c) => {
+    const from = nodeAt(c.from), to = nodeAt(c.to);
+    if (G.moving?.has(c.from) === G.moving?.has(c.to)) {
+      if (c.param && !c.fromParam && from.classList.contains("auto-attached")) {
+        const a = nodeBox(from), z = nodeBox(to);
+        const x = (Math.max(a.l, z.l) + Math.min(a.r, z.r)) / 2;
+        joins.set(c, `M${x} ${a.b - 4}v8`);
+        return false;
+      }
+      if (!c.param && nextOf(c.from) === c.to) {
+        const a = nodeBox(from), z = nodeBox(to);
+        joins.set(c, `M${a.r} ${(a.t + a.b) / 2}L${z.l} ${(z.t + z.b) / 2}`);
+        return false;
+      }
+    }
+    return c.param || !stacked(c.from);
+  }).sort((a, b) => lit(a) - lit(b));
   // A row's value is reached from its left edge; a direct input of a stacked bus from its slot.
   const direct = (c) => !c.param && slotAt(c.to);
   const value = (el, p, side) => {
@@ -652,17 +668,23 @@ function drawCables() {
       return d;
     });
   }
-  ends.forEach(({ c }, i) => {
-    const from = M.node(c.from), to = M.node(c.to), shape = shapes[i];
+  const draw = (c, shape, short = false) => {
+    const from = M.node(c.from), to = M.node(c.to);
     const kind = !c.param ? (M.isNotes(c) ? "gnote" : to.type === "envelope" ? "gkey" : "gwire") : "gctl" + (c.fromParam ? " link" : from.type === "envelope" ? " env" : "");
-    const dim = !lit(c);
-    const line = path(shape, null, { class: kind + (dim ? " dim" : "") + (c.mute ? " muted" : ""), "data-src": c.from, "stroke-width": 2.5 });
-    if (!dim && !c.mute && !c.param && !M.isNotes(c) && to.type !== "envelope") path(shape, null, { class: "gpulse" });
+    const dim = !lit(c), join = short ? " gjoin" : "";
+    const line = path(shape, null, { class: kind + join + (dim ? " dim" : "") + (c.mute ? " muted" : ""),
+      "data-src": c.from, "data-cable": c.id, "stroke-width": 2.5 });
+    if (short) line.setAttribute("pathLength", "12");
+    if (!dim && !c.mute && !c.param && !M.isNotes(c) && to.type !== "envelope") {
+      path(shape, null, short ? { class: "gpulse gjoin", pathLength: 12 } : { class: "gpulse" });
+    }
+    if (short) return;
     const h2 = hit(shape, null, `${M.label(from)}${c.fromParam ? " " + M.paramName(from, c.fromParam) : ""} → ${M.label(to)}${c.param ? " " + c.param : ""}${c.mute ? " (muted)" : ""} · right-click: more`,
       () => d("graph.disconnect", { cable: c.id }, "cable double-click"), (e) => cableMenu(e, c));
     h2.dataset.cable = c.id;
-    line.dataset.cable = c.id;
-  });
+  };
+  ends.forEach(({ c }, i) => draw(c, shapes[i]));
+  for (const [c, shape] of joins) draw(c, shape, true);
 }
 // A group is framed around the rows its members start, once for each cluster of them.
 function drawFrames() {
@@ -1410,7 +1432,11 @@ drawMeters = function () {
     if (bar) bar.style.width = POS(Math.max(-90, v)) * 100 + "%";
   }
   document.querySelectorAll("#gwires :is(.gwire, .gnote, .gkey, .gctl):not(.rubber, .dim, .muted)").forEach((p) => {
-    const v = live ? (p.classList.contains("gctl") ? M.envelope(+p.dataset.src) || 0 : levels.get(+p.dataset.src) || 0) : 0;
+    const source = +p.dataset.src;
+    const value = p.classList.contains("gctl")
+      ? (M.node(source).type === "automation" ? (rolling ? M.node(source).amount / 100 : 0) : M.envelope(source))
+      : levels.get(source);
+    const v = live ? value || 0 : 0;
     p.classList.toggle("flow", v > 0.01);
     if (p.classList.contains("gwire")) p.style.stroke = v <= 0.01 ? "" : v > 1 ? "#ff4d4d" : `hsl(140 ${40 + 50 * v}% ${30 + 40 * v}%)`;
   });
