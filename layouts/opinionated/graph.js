@@ -315,10 +315,10 @@ const nodeBox = (el) => ({ l: el.offsetLeft, t: el.offsetTop, r: el.offsetLeft +
 const overlaps = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
 
 // Keep the old row anchors and break any inline join that would move an existing node.
-function keepNodePositions() {
+function keepNodePositions(rewired = false) {
   const ids = new Set(gr().nodes.map((n) => n.id));
   const added = gr().nodes.filter((n) => !G.placed.has(n.id));
-  if ((!G.placed.size && !G.newAt) || (!added.length && ids.size === G.placed.size)) return;
+  if ((!G.placed.size && !G.newAt) || (!rewired && !added.length && ids.size === G.placed.size)) return;
   for (const id of G.placed.keys()) {
     if (!ids.has(id)) {
       delete G.pos[id];
@@ -340,6 +340,11 @@ function keepNodePositions() {
     }
   }
 }
+
+// Rewiring a cable changes inline neighbors even when the node set is unchanged.
+Core.onLog(({ id, params, result }) => {
+  if (id === "graph.move" && params.cable !== undefined && result.ok !== false) keepNodePositions(true);
+});
 
 // Columns by how deep in the signal a row is. A row that was dragged stays where it was put.
 function layout(world) {
@@ -653,7 +658,7 @@ function nodeDown(e, n) {
   const moving = [...ids.map(nodeAt), ...(mine.length && slotAt(n.id) ? [slotAt(n.id)] : [])], start = moving.map((el) => ({ x: el.offsetLeft, y: el.offsetTop }));
   const home = stackBus(n, true), autoHome = n.type === "automation" && automationLink(n);
   const wasStacked = stacked(n.id) || moving[0].classList.contains("auto-attached");
-  const inline = M.INLINE.has(n.type) || n.type === "crossfader";
+  const inline = n.type !== "instrument" && (M.INLINE.has(n.type) || n.type === "crossfader");
   let drop = null;
   const clear = () => document.querySelectorAll("#gworld :is(.drop, .aim)").forEach((x) => x.classList.remove("drop", "aim"));
   const find = (ev) => {
@@ -684,7 +689,7 @@ function nodeDown(e, n) {
     wire.style.strokeWidth = "";
     if (!onCable) return null;
     const c = gr().cables.find((x) => x.id === +wire.dataset.cable);
-    return c && !c.param && !M.isNotes(c) && c.from !== n.id && c.to !== n.id ? { say: "Into this cable", run: () => d("graph.move", { node: n.id, cable: c.id }, "node drag") } : null;
+    return c && !c.param && !M.isNotes(c) && c.from !== n.id && c.to !== n.id ? { say: "Insert into this cable", keep: true, run: () => d("graph.move", { node: n.id, cable: c.id }, "node drag") } : null;
   };
   const obstacles = [...document.querySelectorAll("#gworld > :is(.gnode, .gslot)")].filter((el) => !moving.includes(el)).map(nodeBox);
   const movingBoxes = moving.map(nodeBox);
@@ -692,12 +697,13 @@ function nodeDown(e, n) {
   follow(e, (dx, dy, ev) => {
     const x = dx / G.zoom, y = dy / G.zoom;
     blocked = movingBoxes.some((b) => obstacles.some((other) => overlaps({ l: b.l + x, r: b.r + x, t: b.t + y, b: b.b + y }, other)));
-    moving.forEach((el, k) => {
-      el.style.left = start[k].x + (blocked ? 0 : x) + "px";
-      el.style.top = start[k].y + (blocked ? 0 : y) + "px";
-    });
     clear();
     drop = find(ev);
+    const stay = blocked || drop?.keep;
+    moving.forEach((el, k) => {
+      el.style.left = start[k].x + (stay ? 0 : x) + "px";
+      el.style.top = start[k].y + (stay ? 0 : y) + "px";
+    });
     drop?.el?.classList.add("drop");
     G.moving = new Set(ids);
     drawCables();
