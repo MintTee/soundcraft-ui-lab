@@ -366,7 +366,7 @@ function keepNodePositions(rewired = false) {
     const target = stackBus(n)?.id ?? (!G.pos[n.id] && n.type === "automation" ? automationLink(n)?.to : undefined);
     if (target !== undefined && target === old.target && ids.has(target)) {
       const anchor = G.placed.get(target);
-      G.stackOffsets.set(n.id, { target, x: old.x - anchor.x, y: old.y - anchor.y });
+      if (n.type !== "automation") G.stackOffsets.set(n.id, { target, x: old.x - anchor.x, y: old.y - anchor.y });
     } else if (old.target !== undefined || previous.get(n.id) === undefined || previous.get(n.id) !== old.previous) {
       G.pos[n.id] ??= { x: old.x, y: old.y };
       G.stackOffsets.delete(n.id);
@@ -393,10 +393,9 @@ Core.onLog(({ id, params, result }) => {
 function layout(world) {
   const els = new Map([...world.querySelectorAll(":scope > .gnode")].map((e) => [+e.dataset.node, e]));
   const attached = new Map();
-  for (const n of gr().nodes) {
-    if (n.type !== "automation" || G.pos[n.id]) continue;
-    const c = automationLink(n), target = c && M.node(c.to);
-    if (!target || target.type === "automation") continue;
+  for (const c of gr().cables) {
+    const n = M.node(c.from), target = M.node(c.to);
+    if (n.type !== "automation" || G.pos[n.id] || target.type === "automation" || automationLink(n) !== c) continue;
     const sourceEl = els.get(n.id), targetEl = els.get(target.id);
     // Expand the stack to fit the labels instead of clipping the Automation node.
     if (!compactNode(targetEl)) targetEl.style.minWidth = Math.max(targetEl.offsetWidth, sourceEl.offsetWidth) + "px";
@@ -471,7 +470,7 @@ function layout(world) {
         at += n.offsetWidth + SNAP;
       });
       const offsets = new Map();
-      for (const [id, target] of r.autos) {
+      for (const [id, target] of r.autos.toReversed()) {
         const el = els.get(id), to = els.get(target);
         const bottom = offsets.get(target) ?? layoutPosition(to).y;
         if (!compactNode(el) && !compactNode(to)) el.style.width = to.offsetWidth + "px";
@@ -745,7 +744,13 @@ function nodeDown(e, n) {
       .find((x) => x && !ids.includes(+x.dataset.node) && !moving.includes(x));
     if (el) {
       const overAuto = el.classList.contains("auto-attached") && automationLink(M.node(+el.dataset.node));
-      if (autoHome && (autoHome.to === +el.dataset.node || autoHome.to === overAuto?.to)) return { el, say: "Snap above target", run: () => {} };
+      if (autoHome && autoHome.to === overAuto?.to) {
+        const rect = el.getBoundingClientRect();
+        const after = ev.clientY >= rect.top + rect.height / 2;
+        return { el, say: after ? "Apply after this layer" : "Apply before this layer",
+          run: () => d("graph.automation_order", { cable: autoHome.id, relative: overAuto.id, after }, "node drag") };
+      }
+      if (autoHome && autoHome.to === +el.dataset.node) return { el, say: "Snap above target", run: () => {} };
       // Over a stack (or its bus): a row of that bus goes back in, a row of another moves over.
       const over = el.dataset.bus ? M.node(+el.dataset.bus) : stackBus(M.node(+el.dataset.node));
       const bus = over || (M.node(+el.dataset.node).type === "bus" ? M.node(+el.dataset.node) : null);
@@ -1004,6 +1009,17 @@ function addMenu(x, y, { after, cable, then } = {}) {
   pop.style.top = Math.max(0, Math.min(y, innerHeight - pop.offsetHeight - 4)) + "px";
   search.focus();
 }
+function automationOrderItems(n) {
+  const link = automationLink(n);
+  if (!link || G.pos[n.id]) return [];
+  const stack = M.automationLinks(link.to).filter((c) => !G.pos[c.from] && automationLink(M.node(c.from)) === c);
+  const i = stack.indexOf(link);
+  return [
+    i > 0 ? item("Apply earlier", () => d("graph.automation_order", { cable: link.id, relative: stack[i - 1].id }, "automation stack")) : null,
+    i + 1 < stack.length ? item("Apply later", () => d("graph.automation_order", { cable: link.id, relative: stack[i + 1].id, after: true }, "automation stack")) : null,
+  ];
+}
+const addAutomation = (n, param) => d("graph.automate", { node: n.id, param, layer: true }, "node menu");
 function nodeMenu(e, n) {
   e.preventDefault(); e.stopPropagation();
   const type = M.TYPES[n.type], run = (id, p = {}) => () => d(id, { node: n.id, ...p }, "node menu");
@@ -1019,7 +1035,9 @@ function nodeMenu(e, n) {
     item("Pin node to panel", () => pinMany([nodeKey(n)])),
     type.acts ? { label: "Pin parameter to panel", items: each((p) => pin(n.id + ":" + p, true)) } : null,
     type.acts && n.type !== "automation" ? { label: "Automate", items: each((p) => editParam(n, p), () => true) } : null,
+    type.acts && n.type !== "automation" ? { label: "Add automation layer", items: each((p) => addAutomation(n, p)) } : null,
     n.type === "automation" ? item("Edit the curve", () => openNode(n)) : null,
+    ...(n.type === "automation" ? automationOrderItems(n) : []),
     n.type === "automation" && automationLink(n) && G.pos[n.id] ? item("Snap above target", () => { delete G.pos[n.id]; G.stackOffsets.delete(n.id); render(); }) : null,
     n.type === "automation" && automationLink(n) ? item("Disconnect target", () => d("graph.disconnect", { cable: automationLink(n).id }, "node menu")) : null,
     !isRoot(n) && type.out === "sound" && n.type !== "instrument" ? item("Take out of the line", run("graph.extract")) : null,
@@ -1033,6 +1051,7 @@ function paramMenu(e, n, p) {
     item("Type a value…", () => typeParam(n, p)),
     item(pinned ? "Remove from panel" : "Add to panel", () => pin(key, !pinned)),
     item("Automate (Edit window)", () => editParam(n, p)),
+    item("Add automation layer", () => addAutomation(n, p)),
     ...M.drivers(n.id, p).map((c) => item(`Stop ${M.label(M.node(c.from))}${c.fromParam ? " " + M.paramName(M.node(c.from), c.fromParam) : ""} driving it`, () => d("graph.disconnect", { cable: c.id }, "parameter menu"))),
   ], e.clientX, e.clientY);
 }
@@ -1059,8 +1078,16 @@ function cableMenu(e, c) {
 }
 Core.registerUi({ "demo.graph_tidy": () => { G.pos = {}; G.placed.clear(); G.stackOffsets.clear(); G.fit = true; return {}; } });
 addEventListener("keydown", (e) => {
-  if (V.window !== "mix" || openMenu || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  if (V.window !== "mix" || openMenu || e.ctrlKey || e.metaKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
   const k = e.key.toLowerCase(), picked = [...G.sel].filter(M.node);
+  if (e.altKey) {
+    const selected = picked.length === 1 ? M.node(picked[0]) : null;
+    if (selected?.type === "automation" && (k === "arrowup" || k === "arrowdown")) {
+      automationOrderItems(selected)[k === "arrowup" ? 0 : 1]?.run();
+      e.preventDefault();
+    }
+    return;
+  }
   if (k === "contextmenu" || (e.shiftKey && k === "f10")) {
     const canvas = $("#center").getBoundingClientRect();
     canvasMenu(canvas.left + canvas.width / 2, canvas.top + canvas.height / 2, true);

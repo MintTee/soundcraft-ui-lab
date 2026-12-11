@@ -1675,7 +1675,8 @@ function autoBar() {
   if (graph) {
     const { view, a, n, clip, clips, frozen } = graph;
     const available = clips.filter((c) => c === clip || c.automation?.[a.id]?.length || S.edit.selectedClips.has(c.id));
-    return [h("span", { cls: "info" }, Mixer.label(n) + " · " + view.param),
+    const layered = Mixer.automationLinks(n.id).filter((c) => c.param === view.param).length > 1;
+    return [h("span", { cls: "info" }, Mixer.label(n) + " · " + view.param + (layered ? " · " + Mixer.label(a) : "")),
       h("button", { cls: "tbtn" + (!clip ? " on" : ""), onclick: () => { delete view.clip; render(); } }, "Arrangement"),
       h("button", { cls: "tbtn" + (clip ? " on" : ""), disabled: !available.length,
         title: available.length ? "Choose a clip for this curve" : "Select a clip in the timeline",

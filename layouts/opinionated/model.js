@@ -100,7 +100,7 @@ const Mixer = (() => {
     const u = (at - a.t) / (b.t - a.t);
     return stepped ? a.v : a.v + (b.v - a.v) * u + (a.c || 0) * 2 * u * (1 - u) * span;
   }
-  // A parameter now: its own value, replaced by automation, then moved by the other drivers
+  // Apply automation in cable order, then apply the other drivers
   // (a percentage is scaled, a level or a pan is added to).
   function value(n, param, at = S.transport.playhead) {
     const [lo, hi, unit] = range(n, param);
@@ -294,10 +294,23 @@ const Mixer = (() => {
     const [id, param] = key.slice(1).split(":"), n = key[0] === "b" && node(+id);
     return n ? { n, param: param || TYPES[n.type].primary } : null;
   }
-  const automationOf = (n, param) => drivers(n.id, param).map((c) => node(c.from)).find((s) => s.type === "automation");
-  function automate(n, param) {
-    let a = automationOf(n, param);
-    if (!a) { a = make("automation"); cable(a.id, n.id, { param }); }
+  const automationLinks = (id) => g().cables.filter((c) => c.to === id && c.param && !c.fromParam && node(c.from).type === "automation");
+  // The Edit window continues to edit the original curve when the stack is reordered.
+  const automationOf = (n, param) => {
+    const link = automationLinks(n.id).filter((c) => c.param === param).sort((a, b) => a.id - b.id)[0];
+    return link && node(link.from);
+  };
+  function automate(n, param, layer = false) {
+    const existing = automationOf(n, param);
+    if (existing && !layer) return existing;
+    const a = make("automation");
+    if (existing) {
+      const names = new Set(automationLinks(n.id).map((c) => node(c.from).name));
+      let i = 2;
+      while (names.has(`Automation ${i}`)) i++;
+      a.name = `Automation ${i}`;
+    }
+    cable(a.id, n.id, { param });
     return a;
   }
   // The value of a block as the Edit window writes it: pan in -100..100.
@@ -363,7 +376,15 @@ const Mixer = (() => {
     }
   }
   function project() {
-    const autos = g().nodes.filter((n) => n.type === "automation").flatMap((a) => g().cables.filter((c) => c.from === a.id && c.param).map((c) => ({ a, n: node(c.to), param: c.param }))).filter((x) => params(x.n).includes(x.param));
+    const primary = new Map();
+    for (const c of g().cables) {
+      if (!c.param || c.fromParam) continue;
+      const a = node(c.from), n = node(c.to);
+      if (a.type !== "automation" || !params(n).includes(c.param)) continue;
+      const key = `${n.id}:${c.param}`;
+      const current = primary.get(key);
+      if (!current || c.id < current.id) primary.set(key, { id: c.id, a, n, param: c.param });
+    }
     g().shadow = {};
     for (const t of S.session.tracks) {
       const r = rootOf(t.id);
@@ -380,7 +401,7 @@ const Mixer = (() => {
       t.mixer.sends = t.mixer.sends.map(() => null);
       if (r.type !== "master") t.mixer.output = to?.type === "master" ? MAIN : to?.type === "bus" ? trackOf(to).mixer.input : "none";
       const auto = Object.fromEntries(Object.entries(t.auto || {}).filter(([k]) => k !== "volume" && k[0] !== "b"));
-      for (const x of autos) if (x.a.points.length && owner(x.n) === r) auto[keyOf(t, x.n, x.param)] = structuredClone(x.a.points);
+      for (const x of primary.values()) if (x.a.points.length && owner(x.n) === r) auto[keyOf(t, x.n, x.param)] = structuredClone(x.a.points);
       t.auto = auto;
       g().shadow[t.id] = { volume: t.mixer.volume, invert: t.mixer.invert, pan: JSON.stringify(t.mixer.pan), output: t.mixer.output, auto: structuredClone(auto) };
     }
@@ -650,7 +671,23 @@ const Mixer = (() => {
       },
       "graph.automate": (p) => {
         const n = node(p.node);
-        return n && params(n).includes(p.param) ? step("Automate", () => ({ node: automate(n, p.param).id })) : fail("no such parameter");
+        return n && params(n).includes(p.param) ? step("Automate", () => ({ node: automate(n, p.param, p.layer).id })) : fail("no such parameter");
+      },
+      "graph.automation_order": (p) => {
+        const c = g().cables.find((c) => c.id === p.cable);
+        if (!c) return fail("no such automation");
+        const links = automationLinks(c.to), from = links.indexOf(c);
+        const relative = links.find((link) => link.id === p.relative);
+        if (from < 0 || !relative) return fail("choose another automation on the same node");
+        if (c === relative) return {};
+        const reordered = links.filter((link) => link !== c);
+        reordered.splice(reordered.indexOf(relative) + Number(!!p.after), 0, c);
+        if (reordered.every((link, index) => link === links[index])) return {};
+        return step("Reorder Automation", () => {
+          const selected = new Set(links);
+          let index = 0;
+          g().cables = g().cables.map((link) => selected.has(link) ? reordered[index++] : link);
+        });
       },
       // A new bus for these nodes' lines.
       "graph.bus": (p) => {
@@ -694,5 +731,5 @@ const Mixer = (() => {
   });
 
   return { paramName, profile, waits, outOf, inOf, isNotes, fits, onLine, INSTRUMENTS: Object.keys(INSTRUMENTS), PLUGINS: Object.keys(PLUGINS), TYPES, INLINE, build, node, trackOf, rootOf, soundIn, soundOut, mainOut, drivers, drives, range, params, label, muted, soloed,
-    reaches, rowInto, line, faderOf, faderTrack, owner, value, levels, envelope, block, keyOf, automationOf };
+    reaches, rowInto, line, faderOf, faderTrack, owner, value, levels, envelope, block, keyOf, automationOf, automationLinks };
 })();
